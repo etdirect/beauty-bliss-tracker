@@ -180,6 +180,7 @@ export default function DutyPage() {
     if (!bulkFrom || !bulkTo) return;
     setDays(prev => prev.map(d => {
       if (d.date < bulkFrom || d.date > bulkTo) return d;
+      if (bulkStatus === "away") return { ...d, posId: null, status: "", substitutionType: null };
       const shop = multi ? (selectedDoor?.posId || null) : (monthShops[0]?.posId || d.posId);
       return { ...d, posId: shop, status: bulkStatus, regularUserId: d.regularUserId || stationedId, substitutionType: bulkStatus === "WORKED" ? null : (d.substitutionType || "planned") };
     }));
@@ -280,8 +281,11 @@ export default function DutyPage() {
           <div>
             <Label className="text-xs">Status</Label>
             <Select value={bulkStatus} onValueChange={setBulkStatus}>
-              <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-              <SelectContent>{STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
+              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {multi && <SelectItem value="away">Not at this door</SelectItem>}
+                {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
+              </SelectContent>
             </Select>
           </div>
           <Button type="button" variant="outline" onClick={applyBulk} disabled={locked}>Apply</Button>
