@@ -7,7 +7,7 @@ import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
 import { commissionRepo } from "./commissionRepo";
 import { canUseOfficeScreens } from "@shared/access";
 import { brandMatchesCode } from "@shared/scheme";
-import { attachStaff, BRAND_NAMES, combineUploads, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
+import { attachStaff, BRAND_NAMES, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
 import multer from "multer";
 import * as XLSX from "xlsx";
 
@@ -53,7 +53,7 @@ async function requireManagement(req: Request, res: Response, next: NextFunction
   next();
 }
 
-async function fillCommissionActuals(channel: Channel, month: string, userId: string): Promise<number> {
+async function fillCommissionActuals(channel: Channel, month: string, userId: string, ignoreLock = false): Promise<number> {
   const uploads = await listUploads(channel, month);
   const combined = combineUploads(channel, month, uploads);
   const [locations, brands, users, assignments, counters] = await Promise.all([
@@ -82,7 +82,7 @@ async function fillCommissionActuals(channel: Channel, month: string, userId: st
     const counterId = entry[0];
     const rows = entry[1];
     try {
-      await commissionRepo().saveActuals(counterId, month, rows, userId);
+      await commissionRepo().saveActuals(counterId, month, rows, userId, ignoreLock);
       filled += rows.length;
     } catch {
       // A locked month keeps the previous actuals.
@@ -313,6 +313,36 @@ export async function registerRoutes(
     } catch (err: any) {
       res.status(400).json({ error: err.message || "The file could not be read." });
     }
+  });
+
+  app.delete("/api/channel-reports", requireAuth, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || !canUseOfficeScreens(user.role)) {
+      return res.status(403).json({ error: "You do not have access to this" });
+    }
+    const channel = String(req.query.channel ?? "") as Channel;
+    const kind = String(req.query.kind ?? "") as UploadKind;
+    const month = String(req.query.month ?? "");
+    if (!["AEON", "LOGON", "SOGO"].includes(channel) || !["aeon", "cashier", "split"].includes(kind)) {
+      return res.status(400).json({ error: "Choose the channel and the file type." });
+    }
+    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Choose a month." });
+    const existing = await listUploads(channel, month);
+    if (!existing.some(row => row.kind === kind)) {
+      return res.status(404).json({ error: "That file is not saved for this month." });
+    }
+    const [locations, users, assignments, counters] = await Promise.all([
+      storage.getPosLocations(),
+      storage.getUsers(),
+      storage.getUserPosAssignments(),
+      commissionRepo().listCounters(),
+    ]);
+    const affected = attachStaff(doorsInReport(channel, month, existing), locations, users, assignments, counters);
+    const posIds = Array.from(new Set(affected.map(door => door.posId).filter((id): id is string => !!id)));
+    await deleteUpload(channel, month, kind);
+    await commissionRepo().removeActualsForPos(month, posIds);
+    await fillCommissionActuals(channel, month, user.id, true);
+    res.json({ ok: true });
   });
 
   app.post("/api/pos-locations", requireManagement, async (req, res) => {

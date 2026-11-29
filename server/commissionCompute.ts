@@ -1,6 +1,7 @@
 import { storage } from "./storage";
 import { commissionRepo, type SchemeCounter } from "./commissionRepo";
 import {
+  applyBrandAmount,
   buildTargets,
   calculateMonth,
   dutyAwareProjection,
@@ -12,11 +13,23 @@ import {
   reconciliationGap,
   resolveCounterStarting,
   runRateProjection,
+  type BrandAmountRow,
   type DutyStatus,
   type TierSlice,
 } from "@shared/commission";
 import { daysInMonth, hkToday, monthEnd, monthStart, previousMonths } from "@shared/hkTime";
-import { isAeonCounter } from "@shared/scheme";
+import { brandMatchesCode, channelKey, isAeonCounter } from "@shared/scheme";
+import {
+  BRAND_NAMES,
+  attachStaff,
+  combineUploads,
+  doorsInReport,
+  listUploads,
+  siteKey,
+  type Channel,
+  type ReportDoor,
+  type StoredUpload,
+} from "./channelImport";
 
 export async function activeCounters(): Promise<SchemeCounter[]> {
   return (await commissionRepo().listCounters()).filter(c => c.isActive);
@@ -272,4 +285,209 @@ export async function projectionFor(opts: {
   const pay = monthlyCommission(counted, achievement, calc.tiers.map(stripTier), calc.settings.guaranteedRate);
   const next = nextTierInfo(pay.counted, calc.tiers.map(stripTier), achievement, calc.settings.guaranteedRate);
   return { calc, suggested, dutyAware, projected, counted: pay, next, hasDuty, salesSoFar, rest };
+}
+
+const REPORT_CHANNELS: Channel[] = ["AEON", "LOGON", "SOGO"];
+
+function reportCodeMatchesBrand(code: string, brandName: string): boolean {
+  const wanted = (BRAND_NAMES[code] || code).toLowerCase();
+  return brandMatchesCode(brandName, code) || brandName.toLowerCase() === wanted;
+}
+
+export async function brandDoorTargets(brandId: string, month: string, historyMonths: string[]) {
+  const brands = await storage.getBrands();
+  const brand = brands.find(item => item.id === brandId);
+  if (!brand) return null;
+  const months = historyMonths.length > 0 ? historyMonths : previousMonths(month, 3);
+  const repo = commissionRepo();
+  const [locations, users, assignments, counters, availability] = await Promise.all([
+    storage.getPosLocations(),
+    storage.getUsers(),
+    storage.getUserPosAssignments(),
+    repo.listCounters(),
+    storage.getBrandPosAvailability(),
+  ]);
+  const uploadsByKey = new Map<string, StoredUpload[]>();
+  const loadUploads = async (channel: Channel, oneMonth: string) => {
+    const key = `${channel}|${oneMonth}`;
+    const cached = uploadsByKey.get(key);
+    if (cached) return cached;
+    const uploads = await listUploads(channel, oneMonth);
+    uploadsByKey.set(key, uploads);
+    return uploads;
+  };
+
+  const seen = new Set<string>();
+  const found: ReportDoor[] = [];
+  for (const oneMonth of months) {
+    for (const channel of REPORT_CHANNELS) {
+      const uploads = await loadUploads(channel, oneMonth);
+      for (const door of doorsInReport(channel, oneMonth, uploads)) {
+        const key = `${door.channel}|${door.siteCode}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        found.push(door);
+      }
+    }
+  }
+  for (const pos of locations) {
+    if (pos.isActive === false) continue;
+    if (!availability.some(row => row.posId === pos.id && row.brandId === brandId)) continue;
+    const channel = channelKey(pos.salesChannel);
+    if (!REPORT_CHANNELS.includes(channel as Channel)) continue;
+    const site = siteKey(pos.siteCode || pos.storeCode);
+    const key = `${channel}|${site}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({
+      channel: channel as Channel,
+      siteCode: site,
+      initials: pos.storeCode,
+      name: (pos.storeName || "").trim(),
+      hasBa: false,
+      baNames: [],
+      posId: null,
+      counterId: null,
+      counterName: null,
+    });
+  }
+
+  const doors = attachStaff(found, locations, users, assignments, counters);
+  const active = counters.filter(counter => counter.isActive);
+  const onBrand = new Set(availability.filter(row => row.brandId === brandId).map(row => row.posId));
+  const targetsByCounter = new Map<string, Awaited<ReturnType<typeof repo.listBrandTargets>>>();
+  const statusByCounter = new Map<string, "open" | "locked">();
+  const actualByCounterMonth = new Map<string, { brandId: string; posId: string | null; actualAmount: number }[]>();
+  for (const counter of active) {
+    targetsByCounter.set(counter.id, await repo.listBrandTargets(counter.id, month));
+    statusByCounter.set(counter.id, await repo.monthStatus(counter.id, month));
+    for (const oneMonth of months) {
+      actualByCounterMonth.set(`${counter.id}|${oneMonth}`, await repo.listActuals(counter.id, oneMonth));
+    }
+  }
+
+  const start = monthStart(months[0] ?? month);
+  const end = monthEnd(months[months.length - 1] ?? month);
+  const entries = (await salesBetween(start, end)).filter(entry => entry.brandId === brandId);
+  const enteredByPosMonth = new Map<string, number>();
+  for (const entry of entries) {
+    const key = `${entry.counterId}|${entry.date.slice(0, 7)}`;
+    enteredByPosMonth.set(key, (enteredByPosMonth.get(key) ?? 0) + provisionalAmount(entry.amount));
+  }
+
+  const reportByDoorMonth = new Map<string, number>();
+  for (const oneMonth of months) {
+    for (const channel of REPORT_CHANNELS) {
+      const uploads = await loadUploads(channel, oneMonth);
+      const combined = combineUploads(channel, oneMonth, uploads);
+      for (const row of combined.brandDoors) {
+        if (!reportCodeMatchesBrand(row.brandCode, brand.name)) continue;
+        const key = `${channel}|${siteKey(row.siteCode)}|${oneMonth}`;
+        reportByDoorMonth.set(key, (reportByDoorMonth.get(key) ?? 0) + row.amount);
+      }
+    }
+  }
+
+  const rows = doors.flatMap(door => {
+    const counter = door.counterId ? active.find(item => item.id === door.counterId) : undefined;
+    const assignedHere = !!door.posId && onBrand.has(door.posId);
+    const values = months.map(oneMonth => {
+      if (counter && door.posId) {
+        const actuals = actualByCounterMonth.get(`${counter.id}|${oneMonth}`) ?? [];
+        if (actuals.length > 0) {
+          return actuals.filter(row => row.brandId === brandId && row.posId === door.posId).reduce((sum, row) => sum + row.actualAmount, 0);
+        }
+        return enteredByPosMonth.get(`${door.posId}|${oneMonth}`) ?? 0;
+      }
+      return reportByDoorMonth.get(`${door.channel}|${door.siteCode}|${oneMonth}`) ?? 0;
+    });
+    const sources = months.map(oneMonth => {
+      if (counter) {
+        const actuals = actualByCounterMonth.get(`${counter.id}|${oneMonth}`) ?? [];
+        return actuals.length > 0 ? "actual" as const : "entered" as const;
+      }
+      return reportByDoorMonth.has(`${door.channel}|${door.siteCode}|${oneMonth}`) ? "actual" as const : "entered" as const;
+    });
+    const saved = counter ? targetsByCounter.get(counter.id)?.find(row => row.brandId === brandId) : undefined;
+    const carries = assignedHere || values.some(value => value !== 0) || !!saved;
+    if (!carries) return [];
+    const locked = counter ? statusByCounter.get(counter.id) === "locked" : false;
+    const canEdit = !!counter && !locked && (assignedHere || (!door.posId && counter.members.some(member => member.posId && onBrand.has(member.posId))));
+    const reason = canEdit ? null : !counter ? "no-counter" : locked ? "locked" : "not-on-door";
+    return [{
+      channel: door.channel,
+      siteCode: door.siteCode,
+      initials: door.initials,
+      name: door.name,
+      counterId: counter?.id ?? null,
+      counterName: counter?.name ?? null,
+      canEdit,
+      reason,
+      locked,
+      months: values,
+      monthSources: sources,
+      median: median(values),
+      savedTarget: saved ? saved.finalTarget : null,
+      savedAmount: saved ? saved.manualAmount : null,
+    }];
+  }).sort((a, b) => a.channel.localeCompare(b.channel) || a.initials.localeCompare(b.initials) || a.siteCode.localeCompare(b.siteCode));
+
+  return { brandId: brand.id, brandName: brand.name, months, rows };
+}
+
+export async function saveBrandDoorTargets(input: {
+  brandId: string;
+  month: string;
+  historyMonths: string[];
+  stores: { counterId: string; amount: number }[];
+}, userId: string) {
+  const counters = await activeCounters();
+  const saved: string[] = [];
+  const skipped: { name: string; reason: string }[] = [];
+  const seen = new Set<string>();
+  for (const store of input.stores) {
+    if (seen.has(store.counterId)) continue;
+    seen.add(store.counterId);
+    const counter = counters.find(item => item.id === store.counterId);
+    if (!counter) {
+      skipped.push({ name: store.counterId, reason: "This store is not linked to a commission counter" });
+      continue;
+    }
+    if (await commissionRepo().monthStatus(counter.id, input.month) === "locked") {
+      skipped.push({ name: counter.name, reason: "This month is locked" });
+      continue;
+    }
+    const existing = await commissionRepo().listBrandTargets(counter.id, input.month);
+    const head = await commissionRepo().getCounterTarget(counter.id, input.month);
+    const preview = await targetPreview(counter, input.month, { historyMonths: input.historyMonths });
+    const refRow = preview.ref.rows.find(row => row.brandId === input.brandId);
+    const built = preview.built.brands.find(row => row.brandId === input.brandId);
+    const startingIfNew = refRow ? (refRow.priority ? (built?.startingTarget ?? refRow.median) : refRow.median) : 0;
+    const base: BrandAmountRow[] = existing.map(row => ({
+      brandId: row.brandId,
+      startingTarget: row.startingTarget,
+      brandAdjustment: row.brandAdjustment,
+      finalTarget: row.finalTarget,
+      manualAmount: row.manualAmount,
+    }));
+    const brands = applyBrandAmount(base, input.brandId, store.amount, startingIfNew);
+    const finalCounterTarget = brands.reduce((sum, row) => sum + row.finalTarget, 0);
+    await commissionRepo().saveTargets({
+      counterId: counter.id,
+      month: input.month,
+      status: head?.status ?? "draft",
+      reason: null,
+      counter: {
+        startingTarget: head?.startingTarget ?? preview.starting,
+        allBrandsAdjustment: head?.allBrandsAdjustment ?? preview.allAdj,
+        nonPriorityExpected: head?.nonPriorityExpected ?? preview.nonPriority,
+        finalCounterTarget,
+        belowMinimumWarning: finalCounterTarget < counter.minTarget,
+        status: head?.status ?? "draft",
+      },
+      brands,
+    }, userId);
+    saved.push(counter.id);
+  }
+  return { saved, skipped };
 }

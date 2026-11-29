@@ -3,6 +3,7 @@ import { payRouteDecision, monthEditDecision } from "./access";
 import {
   DEFAULT_TIERS_L,
   DEFAULT_TIERS_S,
+  applyBrandAmount,
   assignShares,
   buildTargets,
   calculateMonth,
@@ -387,6 +388,21 @@ describe("section 8.6 targets and access", () => {
     expect(monthEditDecision("locked", "sales_manager", "reopen")).toBe("forbidden");
     expect(monthEditDecision("locked", "admin", "reopen")).toBe("ok");
     expect(monthEditDecision("open", "sales_manager", "edit")).toBe("ok");
+  });
+
+  it("sets one brand amount and leaves the other brands unchanged", () => {
+    const before = [
+      { brandId: "adopt", startingTarget: 10000, brandAdjustment: 1.2, finalTarget: 12000, manualAmount: null },
+      { brandId: "phyto", startingTarget: 8000, brandAdjustment: 1, finalTarget: 8000, manualAmount: 8000 },
+    ];
+    const after = applyBrandAmount(before, "adopt", 15000, 10000);
+    expect(after.find(row => row.brandId === "phyto")).toEqual(before[1]);
+    expect(after.find(row => row.brandId === "adopt")).toMatchObject({ finalTarget: 15000, manualAmount: 15000, brandAdjustment: 1.2 });
+    expect(before[0].finalTarget).toBe(12000);
+    const added = applyBrandAmount(before, "talika", 4000, 3500);
+    expect(added).toHaveLength(3);
+    expect(added.find(row => row.brandId === "talika")).toMatchObject({ finalTarget: 4000, manualAmount: 4000, startingTarget: 3500 });
+    expect(added.filter(row => row.brandId !== "talika")).toEqual(before);
   });
 
   it("steps FW and LP a third of the way for each of three months", () => {

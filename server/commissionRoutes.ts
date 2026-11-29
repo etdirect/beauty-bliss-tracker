@@ -4,10 +4,12 @@ import { MonthLockedError, commissionRepo } from "./commissionRepo";
 import {
   activeCounters,
   baForCounter,
+  brandDoorTargets,
   calculateCounter,
   posIdsOf,
   projectionFor,
   referenceMonths,
+  saveBrandDoorTargets,
   targetPreview,
 } from "./commissionCompute";
 import {
@@ -42,6 +44,24 @@ function realFullTimeOnShop(users: { id: string; name: string; username: string;
     u.isActive && u.role === "ba" && u.canViewHistory && !isTestAccount(u) &&
     assignments.some(a => a.userId === u.id && shopIds.has(a.posId)),
   );
+}
+
+function historyMonthsFrom(month: string, source: { months?: unknown; from?: unknown; to?: unknown }) {
+  const from = String(source.from || "");
+  const to = String(source.to || "");
+  if (/^\d{4}-\d{2}$/.test(from) && /^\d{4}-\d{2}$/.test(to) && from <= to) {
+    const historyMonths: string[] = [];
+    let cursor = from;
+    while (cursor <= to && historyMonths.length < 24) {
+      historyMonths.push(cursor);
+      const [y, m] = cursor.split("-").map(Number);
+      const next = new Date(Date.UTC(y, m, 1));
+      cursor = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}`;
+    }
+    return historyMonths;
+  }
+  const count = Math.min(24, Math.max(1, Number(source.months || 3) || 3));
+  return previousMonths(month, count);
 }
 
 function deny(res: Response) {
@@ -387,6 +407,49 @@ export function registerCommissionRoutes(app: Express) {
         brands: brandRows,
       }, user.id);
       res.json({ ok: true, belowMinimum, poolNegative: preview.built.poolNegative });
+    } catch (err) { fail(res, err); }
+  });
+
+  app.get("/api/commission/targets/by-brand", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    if (!canSetTargets(user.role)) return deny(res);
+    const month = String(req.query.month || "");
+    const brandId = String(req.query.brandId || "");
+    if (!/^\d{4}-\d{2}$/.test(month) || !brandId) return res.status(400).json({ error: "Choose a month and a brand." });
+    try {
+      const view = await brandDoorTargets(brandId, month, historyMonthsFrom(month, req.query));
+      if (!view) return res.status(404).json({ error: "Brand not found" });
+      res.json(view);
+    } catch (err) { fail(res, err); }
+  });
+
+  app.put("/api/commission/targets/by-brand", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    if (!canSetTargets(user.role)) return deny(res);
+    const month = String(req.body.month || "");
+    const brandId = String(req.body.brandId || "");
+    if (!/^\d{4}-\d{2}$/.test(month) || !brandId) return res.status(400).json({ error: "Choose a month and a brand." });
+    const stores = Array.isArray(req.body.stores) ? req.body.stores : [];
+    const parsed: { counterId: string; amount: number }[] = [];
+    for (const store of stores) {
+      const counterId = String(store?.counterId || "");
+      const amount = Number(store?.amount);
+      if (!counterId || !Number.isFinite(amount) || amount < 0) {
+        return res.status(400).json({ error: "Each amount must be a number that is zero or more." });
+      }
+      parsed.push({ counterId, amount });
+    }
+    if (parsed.length === 0) return res.status(400).json({ error: "Type an amount for at least one store." });
+    try {
+      const result = await saveBrandDoorTargets({
+        brandId,
+        month,
+        historyMonths: Array.isArray(req.body.historyMonths) ? req.body.historyMonths : historyMonthsFrom(month, req.body),
+        stores: parsed,
+      }, user.id);
+      res.json({ ok: true, ...result });
     } catch (err) { fail(res, err); }
   });
 

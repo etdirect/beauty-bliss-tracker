@@ -169,6 +169,33 @@ export function reconciliationGap(provisional: number, actual: number | null, th
   return { gap, gapPct, flagged };
 }
 
+export interface BrandAmountRow {
+  brandId: string;
+  startingTarget: number;
+  brandAdjustment: number;
+  finalTarget: number;
+  manualAmount: number | null;
+}
+
+/** Sets one brand's typed amount. Every other brand is copied unchanged. */
+export function applyBrandAmount(brands: BrandAmountRow[], brandId: string, amount: number, startingIfNew: number): BrandAmountRow[] {
+  const next = brands.map(row => ({ ...row }));
+  const found = next.find(row => row.brandId === brandId);
+  if (found) {
+    found.manualAmount = amount;
+    found.finalTarget = amount;
+    return next;
+  }
+  next.push({
+    brandId,
+    startingTarget: startingIfNew,
+    brandAdjustment: 1,
+    finalTarget: amount,
+    manualAmount: amount,
+  });
+  return next;
+}
+
 export function median(values: number[]): number {
   if (values.length === 0) return 0;
   const s = [...values].sort((a, b) => a - b);

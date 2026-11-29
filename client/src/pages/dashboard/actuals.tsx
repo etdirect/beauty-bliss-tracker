@@ -144,9 +144,28 @@ export default function ActualsPage() {
       queryClient.invalidateQueries({ queryKey: ["channel-reports"] });
       queryClient.invalidateQueries({ queryKey: ["channel-files", month] });
       queryClient.invalidateQueries({ queryKey: ["commission-actuals"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-targets"] });
       toast({ title: "Report saved", description: "Doors from the file are now in the dropdown. Doors with a BA can be used for brand targets." });
     },
     onError: (err: Error) => toast({ title: "The file was not saved", description: err.message, variant: "destructive" }),
+  });
+
+  const removeReport = useMutation({
+    mutationFn: async ({ channel, kind }: { channel: string; kind: string }) => {
+      const params = new URLSearchParams({ channel, kind, month });
+      const res = await fetch(`/api/channel-reports?${params}`, { method: "DELETE", credentials: "same-origin" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "The file could not be removed.");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["channel-doors"] });
+      queryClient.invalidateQueries({ queryKey: ["channel-reports"] });
+      queryClient.invalidateQueries({ queryKey: ["channel-files", month] });
+      queryClient.invalidateQueries({ queryKey: ["commission-actuals"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-targets"] });
+      toast({ title: "Report removed", description: "That file is no longer used for this month." });
+    },
+    onError: (err: Error) => toast({ title: "Could not remove the file", description: err.message, variant: "destructive" }),
   });
 
   const rec = data?.reconciliation;
@@ -181,6 +200,7 @@ export default function ActualsPage() {
                 <th className="text-left p-2">File the app read</th>
                 <th className="text-right p-2">Products</th>
                 <th className="text-right p-2">Amount read</th>
+                <th className="p-2" />
               </tr>
             </thead>
             <tbody>
@@ -202,6 +222,22 @@ export default function ActualsPage() {
                     </td>
                     <td className="p-2 text-right tabular-nums">{saved ? saved.productLines.toLocaleString("en-HK") : "—"}</td>
                     <td className="p-2 text-right tabular-nums">{saved ? formatHk(saved.amountRead) : "—"}</td>
+                    <td className="p-2 text-right">
+                      {saved && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={removeReport.isPending}
+                          onClick={() => {
+                            const ok = window.confirm(`Remove ${saved.filename} from ${month}? The actual sales taken from it will be removed too.`);
+                            if (ok) removeReport.mutate({ channel: slot.channel, kind: slot.kind });
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}

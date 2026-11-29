@@ -132,7 +132,8 @@ export interface CommissionRepo {
   listDuty(counterId: string, month: string): Promise<DutyRow[]>;
   saveDuty(counterId: string, month: string, days: Omit<DutyRow, "id" | "counterId">[], userId: string): Promise<void>;
   listActuals(counterId: string, month: string): Promise<ActualRow[]>;
-  saveActuals(counterId: string, month: string, rows: { brandId: string; posId: string; actualAmount: number; note?: string | null }[], userId: string): Promise<void>;
+  saveActuals(counterId: string, month: string, rows: { brandId: string; posId: string; actualAmount: number; note?: string | null }[], userId: string, ignoreLock?: boolean): Promise<void>;
+  removeActualsForPos(month: string, posIds: string[]): Promise<void>;
   listBrandTargets(counterId: string, month: string): Promise<BrandTargetRow[]>;
   getCounterTarget(counterId: string, month: string): Promise<CounterTargetRow | null>;
   saveTargets(input: {
@@ -346,8 +347,8 @@ class PgRepo implements CommissionRepo {
     return rows.map(mapActual);
   }
 
-  async saveActuals(counterId: string, month: string, rows: { brandId: string; posId: string; actualAmount: number; note?: string | null }[], userId: string) {
-    await this.locked(counterId, month);
+  async saveActuals(counterId: string, month: string, rows: { brandId: string; posId: string; actualAmount: number; note?: string | null }[], userId: string, ignoreLock = false) {
+    if (!ignoreLock) await this.locked(counterId, month);
     const old = await this.listActuals(counterId, month);
     for (const row of rows) {
       const prev = old.find(a => a.brandId === row.brandId && a.posId === row.posId);
@@ -372,6 +373,10 @@ class PgRepo implements CommissionRepo {
       }
     }
     await audit(this.q, null, "monthly_actuals", `${counterId}:${month}`, old, rows, userId);
+  }
+  async removeActualsForPos(month: string, posIds: string[]) {
+    if (posIds.length === 0) return;
+    await this.q(`DELETE FROM monthly_actuals WHERE month = $1 AND pos_id = ANY($2::text[])`, [month, posIds]);
   }
 
   async listBrandTargets(counterId: string, month: string): Promise<BrandTargetRow[]> {
@@ -643,8 +648,8 @@ class MemRepo implements CommissionRepo {
   async listActuals(counterId: string, month: string) {
     return this.actuals.filter(a => a.counterId === counterId && a.month === month);
   }
-  async saveActuals(counterId: string, month: string, rows: { brandId: string; posId: string; actualAmount: number; note?: string | null }[], userId: string) {
-    this.assert(counterId, month);
+  async saveActuals(counterId: string, month: string, rows: { brandId: string; posId: string; actualAmount: number; note?: string | null }[], userId: string, ignoreLock = false) {
+    if (!ignoreLock) this.assert(counterId, month);
     const old = await this.listActuals(counterId, month);
     for (const row of rows) {
       const idx = this.actuals.findIndex(a => a.counterId === counterId && a.month === month && a.brandId === row.brandId && a.posId === row.posId);
@@ -652,6 +657,10 @@ class MemRepo implements CommissionRepo {
       else this.actuals.push({ id: randomUUID(), month, counterId, brandId: row.brandId, posId: row.posId, actualAmount: row.actualAmount, source: "manual", note: row.note ?? null });
     }
     await this.touchAudit("monthly_actuals", `${counterId}:${month}`, old, rows, userId);
+  }
+  async removeActualsForPos(month: string, posIds: string[]) {
+    if (posIds.length === 0) return;
+    this.actuals = this.actuals.filter(row => !(row.month === month && row.posId && posIds.includes(row.posId)));
   }
   async listBrandTargets(counterId: string, month: string) {
     return this.brandTargets.filter(t => t.counterId === counterId && t.month === month);

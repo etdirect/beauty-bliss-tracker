@@ -29,6 +29,8 @@ export default function TargetsPage() {
   const [brandAdj, setBrandAdj] = useState<Record<string, string>>({});
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [doorKey, setDoorKey] = useState("");
+  const [brandId, setBrandId] = useState("");
+  const [doorAmounts, setDoorAmounts] = useState<Record<string, string>>({});
   const historyMonths = useMemo(() => {
     if (/^\d{4}-\d{2}$/.test(fromMonth) && /^\d{4}-\d{2}$/.test(toMonth) && fromMonth <= toMonth) {
       const out: string[] = [];
@@ -45,6 +47,7 @@ export default function TargetsPage() {
   }, [month, monthCount, fromMonth, toMonth]);
   const doorMonths = useMemo(() => Array.from(new Set([month, ...historyMonths])), [month, historyMonths]);
   const { data: counters = [] } = useQuery<any[]>({ queryKey: ["/api/commission/counters"] });
+  const { data: brands = [] } = useQuery<any[]>({ queryKey: ["/api/brands"] });
   const { data: reportDoors = [] } = useQuery<any[]>({
     queryKey: ["channel-doors", doorMonths.join(",")],
     queryFn: async () => {
@@ -132,6 +135,64 @@ export default function TargetsPage() {
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
 
+  const { data: byBrand, isFetching: brandLoading } = useQuery<any>({
+    queryKey: ["commission-targets-by-brand", month, brandId, historyMonths.join(",")],
+    enabled: !!brandId,
+    queryFn: async () => {
+      const params = new URLSearchParams({ month, brandId, months: monthCount });
+      if (fromMonth && toMonth) {
+        params.set("from", fromMonth);
+        params.set("to", toMonth);
+      }
+      const res = await fetch(`/api/commission/targets/by-brand?${params}`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+  });
+
+  useEffect(() => { setDoorAmounts({}); }, [brandId, month, historyMonths.join(",")]);
+
+  const brandRows = byBrand?.rows ?? [];
+  const typedStores = () => {
+    const stores: { counterId: string; amount: number }[] = [];
+    const seen = new Set<string>();
+    for (const row of brandRows) {
+      if (!row.canEdit || !row.counterId || seen.has(row.counterId)) continue;
+      const typed = (doorAmounts[row.counterId] ?? "").trim();
+      if (typed === "") continue;
+      const amount = Number(typed);
+      if (!Number.isFinite(amount) || amount < 0) return null;
+      seen.add(row.counterId);
+      stores.push({ counterId: row.counterId, amount });
+    }
+    return stores;
+  };
+
+  const saveBrand = useMutation({
+    mutationFn: async () => {
+      const stores = typedStores();
+      if (!stores || stores.length === 0) throw new Error("Type an amount for at least one store.");
+      const res = await apiRequest("PUT", "/api/commission/targets/by-brand", {
+        brandId,
+        month,
+        historyMonths,
+        stores,
+      });
+      return res.json();
+    },
+    onSuccess: (body: any) => {
+      queryClient.invalidateQueries({ queryKey: ["commission-targets"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-targets-by-brand"] });
+      const skipped = (body?.skipped ?? []).map((row: any) => row.name).filter(Boolean);
+      toast({
+        title: "Brand targets saved",
+        description: skipped.length > 0 ? `Left unchanged: ${skipped.join(", ")}` : undefined,
+      });
+      setDoorAmounts({});
+    },
+    onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
+  });
+
   const setPriority = useMutation({
     mutationFn: async ({ brandId, isPriority }: { brandId: string; isPriority: boolean }) => {
       const shops = (counter?.members ?? []).filter((m: any) => m.posId);
@@ -201,6 +262,8 @@ export default function TargetsPage() {
       })()}
     </>
   );
+
+  const readyStores = typedStores();
 
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
@@ -317,6 +380,107 @@ export default function TargetsPage() {
       <div className="flex gap-2">
         <Button variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending}>Save draft</Button>
         <Button onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative}>Publish</Button>
+      </div>
+
+      <div className="space-y-3 pt-4 border-t">
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <h3 className="text-lg font-semibold">One brand, every store</h3>
+            <p className="text-sm text-muted-foreground">Pick a brand to see its sales at each store. Type a monthly amount and save. A blank box leaves that store as it is. Other brands are not changed.</p>
+          </div>
+          <div>
+            <Label className="text-xs">Brand</Label>
+            <Select value={brandId || undefined} onValueChange={setBrandId}>
+              <SelectTrigger className="w-64"><SelectValue placeholder="Choose a brand" /></SelectTrigger>
+              <SelectContent>
+                {brands.filter((brand: any) => brand.isActive !== false).sort((a: any, b: any) => a.name.localeCompare(b.name)).map((brand: any) => (
+                  <SelectItem key={brand.id} value={brand.id}>{brand.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        {brandId && brandRows.some((row: any) => row.reason === "no-counter") && (
+          <p className="text-xs text-muted-foreground">Stores without a commission counter show sales only. Their amount box stays off.</p>
+        )}
+        {brandId && (
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50">
+                <tr>
+                  <th className="text-left p-2">Store</th>
+                  {(byBrand?.months ?? []).map((m: string) => <th key={m} className="text-right p-2">{m}</th>)}
+                  <th className="text-right p-2">Median</th>
+                  <th className="text-right p-2">Saved target</th>
+                  <th className="text-right p-2">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {brandRows.map((row: any) => {
+                  const shares = row.counterId && brandRows.filter((item: any) => item.counterId === row.counterId).length > 1;
+                  const amountLabel = row.reason === "locked" ? "Month locked" : row.reason === "not-on-door" ? "Brand is not on this store" : "Sales only";
+                  return (
+                    <tr key={`${row.channel}|${row.siteCode}`} className="border-t">
+                      <td className="p-2">
+                        <div>{row.channel} · {row.initials} | {row.siteCode} | {row.name || row.initials}</div>
+                        {shares && <div className="text-xs text-muted-foreground">Shares one target with the other doors on this counter.</div>}
+                      </td>
+                      {row.months.map((n: number, i: number) => (
+                        <td key={i} className={`p-2 text-right tabular-nums ${row.monthSources?.[i] === "actual" ? "bg-amber-100 text-amber-950 dark:bg-amber-400/25 dark:text-amber-50" : "bg-sky-100 text-sky-950 dark:bg-sky-400/25 dark:text-sky-50"}`}>{formatHk(n)}</td>
+                      ))}
+                      <td className="p-2 text-right tabular-nums">{formatHk(row.median)}</td>
+                      <td className="p-2 text-right tabular-nums">{row.savedTarget == null ? "—" : formatHk(row.savedTarget)}</td>
+                      <td className="p-2 text-right">
+                        <Input
+                          className="h-8 w-28 ml-auto text-right"
+                          inputMode="decimal"
+                          placeholder={row.canEdit ? "Optional" : amountLabel}
+                          disabled={!row.canEdit}
+                          value={row.counterId ? (doorAmounts[row.counterId] ?? "") : ""}
+                          onChange={e => {
+                            if (!row.counterId) return;
+                            setDoorAmounts(prev => ({ ...prev, [row.counterId]: e.target.value }));
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {brandRows.length === 0 && !brandLoading && (
+                  <tr><td colSpan={4 + (byBrand?.months?.length ?? 0)} className="p-2 text-muted-foreground">This brand is not on any store in this period.</td></tr>
+                )}
+                {brandRows.length > 0 && (
+                  <tr className="border-t bg-muted/30 font-semibold">
+                    <td className="p-2">Total</td>
+                    {(byBrand?.months ?? []).map((m: string, i: number) => (
+                      <td key={m} className="p-2 text-right tabular-nums">{formatHk(brandRows.reduce((sum: number, row: any) => sum + (row.months[i] ?? 0), 0))}</td>
+                    ))}
+                    <td />
+                    <td className="p-2 text-right tabular-nums">{formatHk(brandRows.reduce((sum: number, row: any) => {
+                      if (!row.counterId) return sum;
+                      if (brandRows.find((item: any) => item.counterId === row.counterId) !== row) return sum;
+                      return sum + (row.savedTarget ?? 0);
+                    }, 0))}</td>
+                    <td className="p-2 text-right tabular-nums">{formatHk(brandRows.reduce((sum: number, row: any) => {
+                      if (!row.counterId) return sum;
+                      const seen = brandRows.find((item: any) => item.counterId === row.counterId);
+                      if (seen !== row) return sum;
+                      const typed = (doorAmounts[row.counterId] ?? "").trim();
+                      if (typed !== "" && Number.isFinite(Number(typed))) return sum + Number(typed);
+                      return sum + (row.savedTarget ?? 0);
+                    }, 0))}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {brandId && readyStores == null && (
+          <p className="text-sm text-amber-700">Use a number that is zero or more.</p>
+        )}
+        {brandId && (
+          <Button onClick={() => saveBrand.mutate()} disabled={saveBrand.isPending || !readyStores || readyStores.length === 0}>Save this brand</Button>
+        )}
       </div>
     </div>
   );

@@ -475,6 +475,19 @@ export async function listUploads(channel: Channel, month: string): Promise<Stor
   return memory.filter(row => row.channel === channel && row.month === month);
 }
 
+export async function deleteUpload(channel: Channel, month: string, kind: UploadKind): Promise<boolean> {
+  const idx = memory.findIndex(row => row.channel === channel && row.month === month && row.kind === kind);
+  const hadMemory = idx >= 0;
+  if (hadMemory) memory.splice(idx, 1);
+  if (!isPostgres) return hadMemory;
+  await ensureTable();
+  const { rows } = await query(
+    `DELETE FROM channel_uploads WHERE channel = $1 AND month = $2 AND kind = $3 RETURNING id`,
+    [channel, month, kind],
+  );
+  return hadMemory || rows.length > 0;
+}
+
 export interface UploadFileRecord {
   channel: Channel;
   kind: UploadKind;
