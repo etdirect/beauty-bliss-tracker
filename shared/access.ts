@@ -40,6 +40,11 @@ export function canEditCommissionSettings(role: string | null | undefined): bool
   return role === "admin";
 }
 
+/** Which doors a BA covers in a month. Not pay data. */
+export function canSetDoorMix(role: string | null | undefined): boolean {
+  return role === "admin" || role === "sales_manager" || role === "brand_manager" || role === "management";
+}
+
 /** Existing office screens plus the new roles that need them. */
 export function canUseOfficeScreens(role: string | null | undefined): boolean {
   return role === "management" || role === "admin" || role === "sales_manager" || role === "brand_manager";

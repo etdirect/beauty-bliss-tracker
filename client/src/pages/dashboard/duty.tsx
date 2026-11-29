@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hkMonth, monthDates } from "@shared/hkTime";
-import { counterLabel, matchPos, posIdsForCounter, type PosLike } from "@shared/scheme";
+import { counterLabel, matchPos, type PosLike } from "@shared/scheme";
 
 const PREFILL_FROM = "2026-10";
 
@@ -49,11 +49,10 @@ export default function DutyPage() {
   const { data: counters = [] } = useQuery<any[]>({ queryKey: ["/api/commission/counters"] });
   const counter = counters.find(c => c.id === counterId) ?? counters[0];
   const activeId = counter?.id ?? "";
-  const aeon = counter?.code === "AEON" || (counter?.members?.length ?? 0) > 1;
 
   useEffect(() => { if (!counterId && counters[0]) setCounterId(counters[0].id); }, [counters, counterId]);
 
-  const { data } = useQuery<{ days: any[]; status: string; stationedUserId?: string | null; stationedName?: string | null; shopLabels?: string[]; fullTimeOnShop?: string[] }>({
+  const { data } = useQuery<{ days: any[]; status: string; stationedUserId?: string | null; stationedName?: string | null; shopLabels?: string[]; fullTimeOnShop?: string[]; shops?: { posId: string; shopCode: string; storeName?: string }[]; mixSet?: boolean }>({
     queryKey: ["commission-duty", month, activeId],
     enabled: !!activeId,
     queryFn: async () => {
@@ -62,11 +61,13 @@ export default function DutyPage() {
       return res.json();
     },
   });
+  const monthShops = data?.shops ?? [];
+  const multi = monthShops.length > 1;
   const { data: people = [] } = useQuery<any[]>({ queryKey: ["/api/commission/roster-users"] });
   const { data: locations = [] } = useQuery<PosLike[]>({ queryKey: ["/api/pos-locations"] });
   const { data: assignments = [] } = useQuery<{ userId: string; posId: string }[]>({ queryKey: ["/api/user-pos-assignments"] });
 
-  const shopIds = useMemo(() => (counter ? posIdsForCounter(counter, locations) : []), [counter, locations]);
+  const shopIds = useMemo(() => monthShops.map(shop => shop.posId), [data]);
 
   const labelFor = (c: any) => {
     const named = (c.members ?? []).find((m: any) => m.storeName);
@@ -98,13 +99,13 @@ export default function DutyPage() {
   useEffect(() => {
     if (!counter) return;
     const saved = new Map((data?.days ?? []).map((d: any) => [d.date, d]));
-    const onlyShop = counter.members?.length === 1 ? (counter.members[0].posId || shopIds[0] || null) : null;
+    const onlyShop = monthShops.length === 1 ? monthShops[0].posId : null;
     setDays(monthDates(month).map(date => {
       const row = saved.get(date);
       if (row) {
         return {
           date,
-          posId: row.posId,
+          posId: monthShops.some(shop => shop.posId === row.posId) ? row.posId : (multi ? null : onlyShop),
           status: row.status,
           regularUserId: row.regularUserId || stationedId,
           partTimeUserId: row.partTimeUserId,
@@ -114,20 +115,20 @@ export default function DutyPage() {
       }
       return {
         date,
-        posId: aeon ? null : onlyShop,
-        status: aeon ? "" : "WORKED",
-        regularUserId: aeon ? null : stationedId,
+        posId: multi ? null : onlyShop,
+        status: multi ? "" : "WORKED",
+        regularUserId: multi ? null : stationedId,
         partTimeUserId: null,
         substitutionType: null,
         note: null,
       };
     }));
-  }, [data, counter, month, aeon, stationedId, shopIds]);
+  }, [data, counter, month, multi, stationedId, shopIds]);
 
   const weeks = useMemo(() => days.map(day => {
     if (!stationedId || month < PREFILL_FROM || day.regularUserId) return day;
-    return { ...day, regularUserId: stationedId, status: day.status || "WORKED", posId: day.posId || shopIds[0] || null };
-  }), [days, stationedId, month, shopIds]);
+    return { ...day, regularUserId: stationedId, status: day.status || "WORKED", posId: day.posId || (multi ? null : shopIds[0] || null) };
+  }), [days, stationedId, month, shopIds, multi]);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -147,7 +148,7 @@ export default function DutyPage() {
   const partTimeBas = bas.filter(p => !p.canViewHistory);
   const baById = new Map(bas.map(p => [p.id, p]));
   const locked = data?.status === "locked";
-  const unset = aeon ? days.filter(d => !d.posId).length : 0;
+  const unset = multi ? days.filter(d => !d.posId).length : 0;
 
   const update = (date: string, patch: Partial<Day>) => {
     setDays(prev => prev.map(d => d.date === date ? { ...d, ...patch } : d));
@@ -157,7 +158,7 @@ export default function DutyPage() {
     if (!bulkFrom || !bulkTo) return;
     setDays(prev => prev.map(d => {
       if (d.date < bulkFrom || d.date > bulkTo) return d;
-      const shop = aeon ? (bulkShop || d.posId) : d.posId;
+      const shop = multi ? (bulkShop || d.posId) : (monthShops[0]?.posId || d.posId);
       return { ...d, posId: shop, status: bulkStatus, substitutionType: bulkStatus === "WORKED" ? null : (d.substitutionType || "planned") };
     }));
   };
@@ -202,6 +203,9 @@ export default function DutyPage() {
         <div>
           <h2 className="text-xl font-semibold">Duty record</h2>
           <p className="text-sm text-muted-foreground">From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days and name the part-timer covering them. Until you save, commission uses the 6-rest-day estimate.</p>
+          {monthShops.length > 0 && (
+            <p className="text-sm text-muted-foreground">Doors this month: {monthShops.map(shop => shop.shopCode).join(", ")}. {data?.mixSet ? "Set on Store combination." : "Usual doors. Change a month on Store combination."}</p>
+          )}
         </div>
         <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-40" />
         <Select value={activeId} onValueChange={setCounterId}>
@@ -234,12 +238,12 @@ export default function DutyPage() {
         <CardContent className="flex flex-wrap gap-2 items-end">
           <div><Label className="text-xs">From</Label><Input type="date" value={bulkFrom} onChange={e => setBulkFrom(e.target.value)} className="w-40" /></div>
           <div><Label className="text-xs">To</Label><Input type="date" value={bulkTo} onChange={e => setBulkTo(e.target.value)} className="w-40" /></div>
-          {aeon && (
+          {multi && (
             <div>
               <Label className="text-xs">Shop</Label>
               <Select value={bulkShop} onValueChange={setBulkShop}>
                 <SelectTrigger className="w-28"><SelectValue placeholder="Shop" /></SelectTrigger>
-                <SelectContent>{counter?.members?.filter((m: any) => m.posId).map((m: any) => <SelectItem key={m.shopCode} value={m.posId}>{m.shopCode}</SelectItem>)}</SelectContent>
+                <SelectContent>{monthShops.map(shop => <SelectItem key={shop.posId} value={shop.posId}>{shop.shopCode}</SelectItem>)}</SelectContent>
               </Select>
             </div>
           )}
@@ -258,19 +262,19 @@ export default function DutyPage() {
         {weeks.map(day => (
           <div key={day.date} className={`rounded-lg border p-2 space-y-1 ${dayCardClass(day.regularUserId)}`}>
             <div className="text-xs font-medium">{day.date.slice(8)}</div>
-            {aeon && (
+            {multi && (
               <Select value={day.posId || "none"} onValueChange={v => update(day.date, { posId: v === "none" ? null : v, status: day.status || "WORKED" })}>
                 <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Shop" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Not in store</SelectItem>
-                  {counter?.members?.filter((m: any) => m.posId).map((m: any) => <SelectItem key={m.posId} value={m.posId}>{m.shopCode}</SelectItem>)}
+                  {monthShops.map(shop => <SelectItem key={shop.posId} value={shop.posId}>{shop.shopCode}</SelectItem>)}
                 </SelectContent>
               </Select>
             )}
             <Select value={day.status || "unset"} onValueChange={v => update(day.date, { status: v === "unset" ? "" : v, substitutionType: v === "WORKED" || v === "unset" ? null : (day.substitutionType || "planned") })}>
               <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {aeon && <SelectItem value="unset">Not set</SelectItem>}
+                {multi && <SelectItem value="unset">Not set</SelectItem>}
                 {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
               </SelectContent>
             </Select>

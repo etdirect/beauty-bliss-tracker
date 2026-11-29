@@ -6,7 +6,7 @@ import {
   baForCounter,
   brandDoorTargets,
   calculateCounter,
-  posIdsOf,
+  shopsForCounterMonth,
   projectionFor,
   referenceMonths,
   saveBrandDoorTargets,
@@ -17,6 +17,7 @@ import {
   canEditActuals,
   canEditCommissionSettings,
   canEditRoster,
+  canSetDoorMix,
   canLockMonth,
   canReopenMonth,
   canSeePay,
@@ -210,6 +211,77 @@ export function registerCommissionRoutes(app: Express) {
       })));
   });
 
+  app.get("/api/commission/door-mix", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    if (!canSetDoorMix(user.role)) return deny(res);
+    const month = String(req.query.month || "");
+    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Choose a month." });
+    const [users, assignments, locations, counters, mixes] = await Promise.all([
+      storage.getUsers(),
+      storage.getUserPosAssignments(),
+      storage.getPosLocations(),
+      activeCounters(),
+      commissionRepo().listDoorMix(month),
+    ]);
+    const shops = locations
+      .filter(shop => shop.isActive !== false)
+      .map(shop => ({ id: shop.id, salesChannel: shop.salesChannel, storeCode: shop.storeCode, storeName: shop.storeName || "" }))
+      .sort((a, b) => a.salesChannel.localeCompare(b.salesChannel) || a.storeCode.localeCompare(b.storeCode));
+    const bas = users
+      .filter(person => person.isActive && person.role === "ba" && person.canViewHistory && !isTestAccount(person))
+      .map(person => {
+        const assigned = new Set(assignments.filter(link => link.userId === person.id).map(link => link.posId));
+        const usual = new Set<string>();
+        for (const counter of counters) {
+          const memberIds = posIdsForCounter(counter, locations);
+          if (memberIds.some(id => assigned.has(id))) for (const id of memberIds) usual.add(id);
+        }
+        const selected = mixes.filter(row => row.userId === person.id).map(row => row.posId);
+        return {
+          id: person.id,
+          name: person.name,
+          usualPosIds: Array.from(usual),
+          selectedPosIds: mixes.some(row => row.userId === person.id) ? selected : null,
+          assignedPosIds: Array.from(assigned),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ month, bas, shops });
+  });
+
+  app.put("/api/commission/door-mix", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    if (!canSetDoorMix(user.role)) return deny(res);
+    const month = String(req.body?.month || "");
+    const userId = String(req.body?.userId || "");
+    const raw = Array.isArray(req.body?.posIds) ? req.body.posIds.map((id: unknown) => String(id)) : null;
+    if (!/^\d{4}-\d{2}$/.test(month) || !userId || !raw) return res.status(400).json({ error: "Choose the BA, the month, and the doors." });
+    const [locations, assignments, counters] = await Promise.all([
+      storage.getPosLocations(),
+      storage.getUserPosAssignments(),
+      activeCounters(),
+    ]);
+    const known = new Set(locations.map(shop => shop.id));
+    const posIds: string[] = [];
+    for (const id of raw) if (known.has(id) && !posIds.includes(id)) posIds.push(id);
+    if (raw.length > 0 && posIds.length === 0) return res.status(400).json({ error: "Choose a door that exists." });
+    const touched = new Set<string>(assignments.filter(link => link.userId === userId).map(link => link.posId));
+    for (const id of posIds) touched.add(id);
+    for (const counter of counters) {
+      const memberIds = posIdsForCounter(counter, locations);
+      if (!memberIds.some(id => touched.has(id))) continue;
+      if (await commissionRepo().monthStatus(counter.id, month) === "locked") {
+        return res.status(403).json({ error: "This month is locked" });
+      }
+    }
+    try {
+      await commissionRepo().saveDoorMix(userId, month, posIds, user.id);
+      res.json({ ok: true });
+    } catch (err) { fail(res, err); }
+  });
+
   app.get("/api/commission/duty", async (req, res) => {
     const user = await actor(req);
     if (!user) return res.status(401).json({ error: "Not authenticated" });
@@ -225,12 +297,18 @@ export function registerCommissionRoutes(app: Express) {
       storage.getPosLocations(),
     ]);
     const counter = counters.find(c => c.id === counterId);
-    const shopIds = new Set(counter ? posIdsForCounter(counter, locations) : []);
-    const fullTime = realFullTimeOnShop(users, assignments, shopIds);
+    const homeIds = new Set(counter ? posIdsForCounter(counter, locations) : []);
+    const monthIds = counter ? await shopsForCounterMonth(counter, month) : [];
+    const fullTime = realFullTimeOnShop(users, assignments, homeIds);
     const stationed = fullTime.length === 1 ? fullTime[0] : null;
+    const mix = await commissionRepo().listDoorMix(month);
     const shopLabels = locations
-      .filter(p => shopIds.has(p.id))
+      .filter(p => homeIds.has(p.id))
       .map(p => `${p.salesChannel}/${p.storeCode}`);
+    const shops = monthIds.map(posId => {
+      const loc = locations.find(item => item.id === posId);
+      return { posId, shopCode: loc?.storeCode || posId, storeName: loc?.storeName || "" };
+    });
     res.json({
       days: saved,
       status,
@@ -238,6 +316,8 @@ export function registerCommissionRoutes(app: Express) {
       stationedName: stationed?.name ?? null,
       shopLabels,
       fullTimeOnShop: fullTime.map(u => u.name),
+      shops,
+      mixSet: !!counter && mix.some(row => fullTime.some(person => person.id === row.userId)),
     });
   });
 
@@ -263,7 +343,8 @@ export function registerCommissionRoutes(app: Express) {
     if (!counter) return res.json({ rows: [], reconciliation: null });
     const calc = await calculateCounter(counter, month, false);
     const brands = await storage.getBrands();
-    const ids = posIdsOf(counter);
+    const ids = await shopsForCounterMonth(counter, month);
+    const locations = await storage.getPosLocations();
     const avail = await storage.getBrandPosAvailability();
     const availableByBrand = new Map<string, Set<string>>();
     for (const row of avail) {
@@ -293,6 +374,10 @@ export function registerCommissionRoutes(app: Express) {
         threshold: calc.settings.reconciliationGapThreshold,
       },
       status: await commissionRepo().monthStatus(counterId, month),
+      shops: ids.map(posId => {
+        const loc = locations.find(item => item.id === posId);
+        return { posId, shopCode: loc?.storeCode || posId, storeName: loc?.storeName || "" };
+      }),
     });
   });
 

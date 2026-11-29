@@ -437,7 +437,7 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
   for (const date of dates) {
     const duty = dutyByDate.get(date);
     if (input.aeon) {
-      if (!duty || !duty.posId) {
+      if (!duty || !duty.posId || !input.shopIds.includes(duty.posId)) {
         dutyIncomplete = true;
         raw.push({
           date,
@@ -462,7 +462,7 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
       });
       continue;
     }
-    const posId = duty?.posId || input.shopIds[0] || null;
+    const posId = (duty?.posId && input.shopIds.includes(duty.posId) ? duty.posId : null) || input.shopIds[0] || null;
     const sales = posId ? salesOn(input.dailySales, posId, date) : 0;
     raw.push({
       date,

@@ -18,7 +18,8 @@ import {
   type TierSlice,
 } from "@shared/commission";
 import { daysInMonth, hkToday, monthEnd, monthStart, previousMonths } from "@shared/hkTime";
-import { brandMatchesCode, channelKey, isAeonCounter } from "@shared/scheme";
+import { resolveCounterShops } from "@shared/doorMix";
+import { brandMatchesCode, channelKey, posIdsForCounter } from "@shared/scheme";
 import {
   BRAND_NAMES,
   attachStaff,
@@ -43,9 +44,48 @@ async function salesBetween(start: string, end: string) {
   return storage.getSalesEntries({ startDate: start, endDate: end });
 }
 
-export async function monthFigures(counter: SchemeCounter, month: string) {
+export async function shopsByCounter(month: string): Promise<Map<string, string[]>> {
   const repo = commissionRepo();
-  const ids = posIdsOf(counter);
+  const [counters, mixes, users, assignments, locations] = await Promise.all([
+    repo.listCounters(),
+    repo.listDoorMix(month),
+    storage.getUsers(),
+    storage.getUserPosAssignments(),
+    storage.getPosLocations(),
+  ]);
+  return resolveCounterShops({
+    counters: counters.filter(counter => counter.isActive).map(counter => ({
+      id: counter.id,
+      posIds: posIdsForCounter(counter, locations),
+    })),
+    month,
+    mixes,
+    assignments,
+    baIds: users.filter(user => user.isActive && user.role === "ba").map(user => user.id),
+  });
+}
+
+export async function shopsForCounterMonth(counter: SchemeCounter, month: string): Promise<string[]> {
+  const shops = await shopsByCounter(month);
+  return shops.get(counter.id) ?? posIdsOf(counter);
+}
+
+/** Null when nobody has saved a mix, so door matching stays on the usual counter members. */
+export async function monthDoorOwners(month: string): Promise<{ id: string; name: string; channel: string; posIds: string[] }[] | null> {
+  const mixes = await commissionRepo().listDoorMix(month);
+  if (mixes.length === 0) return null;
+  const [counters, shops] = await Promise.all([activeCounters(), shopsByCounter(month)]);
+  return counters.map(counter => ({
+    id: counter.id,
+    name: counter.name,
+    channel: counter.channel,
+    posIds: shops.get(counter.id) ?? [],
+  }));
+}
+
+export async function monthFigures(counter: SchemeCounter, month: string, shopIds?: string[]) {
+  const repo = commissionRepo();
+  const ids = shopIds ?? await shopsForCounterMonth(counter, month);
   const entries = (await salesBetween(monthStart(month), monthEnd(month))).filter(e => ids.includes(e.counterId));
   const daily = new Map<string, number>();
   const brands = new Map<string, number>();
@@ -58,7 +98,8 @@ export async function monthFigures(counter: SchemeCounter, month: string) {
     brands.set(e.brandId, (brands.get(e.brandId) ?? 0) + amount);
     if (e.date <= today) brandsToDate.set(e.brandId, (brandsToDate.get(e.brandId) ?? 0) + amount);
   }
-  const actuals = await repo.listActuals(counter.id, month);
+  const allowedShops = new Set(ids);
+  const actuals = (await repo.listActuals(counter.id, month)).filter(row => !row.posId || allowedShops.has(row.posId));
   const duty = await repo.listDuty(counter.id, month);
   const shopActual = new Map<string, number>();
   const brandActual = new Map<string, number>();
@@ -78,14 +119,15 @@ export async function calculateCounter(counter: SchemeCounter, month: string, us
   const repo = commissionRepo();
   const settings = await repo.getSettings();
   const tiers = (await repo.listTiers()).filter(t => t.tierTable === counter.tierTable);
-  const fig = await monthFigures(counter, month);
+  const ids = await shopsForCounterMonth(counter, month);
+  const fig = await monthFigures(counter, month, ids);
   const targets = (await repo.listBrandTargets(counter.id, month)).filter(t => t.status === "published");
   const brandSource = useToDateBrands && month >= hkToday().slice(0, 7) ? fig.brandsToDate : fig.brands;
   const shopsWithActual = Array.from(fig.shopActual.keys());
   const result = calculateMonth({
     month,
-    aeon: isAeonCounter(counter.code, counter.members.length),
-    shopIds: fig.ids,
+    aeon: ids.length > 1,
+    shopIds: ids,
     dailySales: Array.from(fig.daily.entries()).map(([k, amount]) => {
       const [posId, date] = k.split("|");
       return { posId, date, amount };
@@ -128,8 +170,10 @@ export async function baForCounter(counter: SchemeCounter) {
 }
 
 export async function referenceMonths(counter: SchemeCounter, month: string, historyMonths?: string[]) {
-  const ids = posIdsOf(counter);
   const months = historyMonths && historyMonths.length > 0 ? historyMonths : previousMonths(month, 3);
+  const idsByMonth = new Map<string, Set<string>>();
+  for (const oneMonth of months) idsByMonth.set(oneMonth, new Set(await shopsForCounterMonth(counter, oneMonth)));
+  const ids = await shopsForCounterMonth(counter, month);
   const repo = commissionRepo();
   const priorities = await repo.priorities();
   const priorityBrandIds = new Set(
@@ -138,7 +182,7 @@ export async function referenceMonths(counter: SchemeCounter, month: string, his
   const brands = await storage.getBrands();
   const start = monthStart(months[0] ?? month);
   const end = monthEnd(months[months.length - 1] ?? month);
-  const entries = (await salesBetween(start, end)).filter(e => ids.includes(e.counterId));
+  const entries = (await salesBetween(start, end)).filter(e => idsByMonth.get(e.date.slice(0, 7))?.has(e.counterId));
   const byMonthBrand = new Map<string, number>();
   for (const e of entries) {
     const key = `${e.date.slice(0, 7)}|${e.brandId}`;
@@ -147,8 +191,12 @@ export async function referenceMonths(counter: SchemeCounter, month: string, his
   const monthSources: ("actual" | "entered")[] = [];
   for (const m of months) {
     const actuals = await repo.listActuals(counter.id, m);
+    const allowed = idsByMonth.get(m) ?? new Set<string>();
     const actualByBrand = new Map<string, number>();
-    for (const a of actuals) actualByBrand.set(a.brandId, (actualByBrand.get(a.brandId) ?? 0) + a.actualAmount);
+    for (const a of actuals) {
+      if (a.posId && !allowed.has(a.posId)) continue;
+      actualByBrand.set(a.brandId, (actualByBrand.get(a.brandId) ?? 0) + a.actualAmount);
+    }
     for (const pair of Array.from(actualByBrand.entries())) byMonthBrand.set(`${m}|${pair[0]}`, pair[1]);
     monthSources.push(actuals.length > 0 ? "actual" : "entered");
   }
@@ -231,10 +279,14 @@ export async function targetPreview(counter: SchemeCounter, month: string, input
   let lastMonthSales = 0;
   let lastMonthBasis: "actual" | "provisional" = "provisional";
   if (prevMonth) {
+    const shopIds = await shopsForCounterMonth(counter, prevMonth);
+    const allowed = new Set(shopIds);
     const actuals = await repo.listActuals(counter.id, prevMonth);
     const actualByBrand = new Map<string, number>();
-    for (const row of actuals) actualByBrand.set(row.brandId, (actualByBrand.get(row.brandId) ?? 0) + row.actualAmount);
-    const shopIds = posIdsOf(counter);
+    for (const row of actuals) {
+      if (row.posId && !allowed.has(row.posId)) continue;
+      actualByBrand.set(row.brandId, (actualByBrand.get(row.brandId) ?? 0) + row.actualAmount);
+    }
     const entries = (await salesBetween(monthStart(prevMonth), monthEnd(prevMonth))).filter(e => shopIds.includes(e.counterId));
     const provisionalByBrand = new Map<string, number>();
     for (const entry of entries) provisionalByBrand.set(entry.brandId, (provisionalByBrand.get(entry.brandId) ?? 0) + provisionalAmount(entry.amount));

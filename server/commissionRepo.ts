@@ -155,6 +155,8 @@ export interface CommissionRepo {
   reopenMonth(counterId: string, month: string, userId: string): Promise<void>;
   priorities(): Promise<{ brandId: string; posId: string; isPriority: boolean }[]>;
   setPriority(brandId: string, posId: string, value: boolean, userId: string): Promise<void>;
+  listDoorMix(month: string): Promise<{ userId: string; month: string; posId: string }[]>;
+  saveDoorMix(userId: string, month: string, posIds: string[], editorId: string): Promise<void>;
 }
 
 let bound: Q | null = null;
@@ -541,6 +543,28 @@ class PgRepo implements CommissionRepo {
     );
     await audit(this.q, null, "brand_pos_availability", `${brandId}:${posId}`, null, { isPriority: value }, userId);
   }
+
+  async listDoorMix(month: string) {
+    const { rows } = await this.q(
+      `SELECT user_id, month, pos_id FROM ba_month_doors WHERE month = $1 ORDER BY user_id, pos_id`,
+      [month],
+    );
+    return rows.map((r: any) => ({ userId: r.user_id, month: r.month, posId: r.pos_id }));
+  }
+
+  async saveDoorMix(userId: string, month: string, posIds: string[], editorId: string) {
+    const old = await this.listDoorMix(month);
+    await this.q(`DELETE FROM ba_month_doors WHERE user_id = $1 AND month = $2`, [userId, month]);
+    const ts = now();
+    for (const posId of Array.from(new Set(posIds))) {
+      await this.q(
+        `INSERT INTO ba_month_doors (id, user_id, month, pos_id, updated_by, updated_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$6)`,
+        [randomUUID(), userId, month, posId, editorId, ts],
+      );
+    }
+    await audit(this.q, null, "ba_month_doors", `${userId}:${month}`, old.filter(row => row.userId === userId), posIds, editorId);
+  }
 }
 
 function mapDuty(r: any): DutyRow {
@@ -595,6 +619,7 @@ class MemRepo implements CommissionRepo {
   months: { month: string; counterId: string; status: "open" | "locked" }[] = [];
   audit: any[] = [];
   priority: { brandId: string; posId: string; isPriority: boolean }[] = [];
+  doorMix: { userId: string; month: string; posId: string }[] = [];
   setPriorityFn: ((brandId: string, posId: string, value: boolean) => void) | null = null;
 
   private async touchAudit(table: string, id: string, oldValue: unknown, newValue: unknown, userId: string) {
@@ -730,6 +755,15 @@ class MemRepo implements CommissionRepo {
     this.setPriorityFn?.(brandId, posId, value);
     await this.touchAudit("brand_pos_availability", `${brandId}:${posId}`, null, { isPriority: value }, userId);
   }
+  async listDoorMix(month: string) {
+    return this.doorMix.filter(row => row.month === month);
+  }
+  async saveDoorMix(userId: string, month: string, posIds: string[], editorId: string) {
+    const old = this.doorMix.filter(row => row.userId === userId && row.month === month);
+    this.doorMix = this.doorMix.filter(row => !(row.userId === userId && row.month === month));
+    for (const posId of Array.from(new Set(posIds))) this.doorMix.push({ userId, month, posId });
+    await this.touchAudit("ba_month_doors", `${userId}:${month}`, old, posIds, editorId);
+  }
 }
 
 const mem = new MemRepo();
@@ -814,6 +848,11 @@ export async function ensureCommissionSchema() {
     );
     CREATE TABLE IF NOT EXISTS monthly_actual_edits (
       id TEXT PRIMARY KEY, actual_id TEXT NOT NULL, previous_value REAL, new_value REAL, edited_by TEXT, edited_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ba_month_doors (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, month TEXT NOT NULL, pos_id TEXT NOT NULL,
+      updated_by TEXT, updated_at TEXT, created_at TEXT NOT NULL,
+      UNIQUE (user_id, month, pos_id)
     );
     CREATE TABLE IF NOT EXISTS duty_days (
       id TEXT PRIMARY KEY, counter_id TEXT NOT NULL, pos_id TEXT, date TEXT NOT NULL, regular_user_id TEXT,

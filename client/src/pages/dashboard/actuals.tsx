@@ -171,7 +171,7 @@ export default function ActualsPage() {
   const rec = data?.reconciliation;
   const gapPct = rec?.gapPct == null ? null : `${(rec.gapPct * 100).toFixed(1)}%`;
   const rows = data?.rows ?? [];
-  const shops = counter?.members ?? [];
+  const shops = (data?.shops?.length ? data.shops : (counter?.members ?? [])) as { posId?: string; shopCode: string }[];
   const typedTotal = rows.reduce((sum: number, row: any) => sum + (Number(row.provisional) || 0), 0);
   const shopTotal = (posId: string) => rows.reduce((sum: number, row: any) => {
     const shop = (row.byShop ?? []).find((s: any) => s.posId === posId);

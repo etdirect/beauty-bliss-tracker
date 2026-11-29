@@ -607,15 +607,20 @@ export function attachStaff(
   users: { id: string; name: string; role: string; isActive: boolean }[],
   assignments: { userId: string; posId: string }[],
   counters: { id: string; name: string; channel: string; members: { shopCode?: string | null; posId?: string | null }[] }[],
+  owners?: { id: string; name: string; channel: string; posIds: string[] }[] | null,
 ): ReportDoor[] {
   return doors.map(door => {
     const inChannel = locations.filter(pos => channelKey(pos.salesChannel) === door.channel && pos.isActive !== false);
     const pos = inChannel.find(item => siteKey(item.siteCode || "") === door.siteCode)
       ?? inChannel.find(item => item.storeCode.toUpperCase() === door.initials.toUpperCase());
-    const counter = counters.find(item =>
+    const usual = counters.find(item =>
       channelKey(item.channel) === door.channel &&
       item.members.some(member => (pos && member.posId === pos.id) || (member.shopCode || "").toUpperCase() === door.initials.toUpperCase()),
     );
+    const owner = owners && pos ? owners.find(item => item.posIds.includes(pos.id)) : undefined;
+    const counter = owners
+      ? (owner ? counters.find(item => item.id === owner.id) ?? { id: owner.id, name: owner.name, channel: owner.channel, members: [] } : undefined)
+      : usual;
     const baNames = pos
       ? users.filter(user => user.isActive && user.role === "ba" && assignments.some(link => link.userId === user.id && link.posId === pos.id)).map(user => user.name)
       : [];

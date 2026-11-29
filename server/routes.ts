@@ -5,6 +5,7 @@ import { batchSalesSubmissionSchema, insertCounterSchema, insertBrandSchema, ins
 import bcrypt from "bcryptjs";
 import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
 import { commissionRepo } from "./commissionRepo";
+import { monthDoorOwners } from "./commissionCompute";
 import { canUseOfficeScreens } from "@shared/access";
 import { brandMatchesCode } from "@shared/scheme";
 import { attachStaff, BRAND_NAMES, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
@@ -63,11 +64,14 @@ async function fillCommissionActuals(channel: Channel, month: string, userId: st
     storage.getUserPosAssignments(),
     commissionRepo().listCounters(),
   ]);
-  const doors = attachStaff(doorsInReport(channel, month, uploads), locations, users, assignments, counters);
+  const owners = await monthDoorOwners(month);
+  const doors = attachStaff(doorsInReport(channel, month, uploads), locations, users, assignments, counters, owners);
   const byCounter = new Map<string, { brandId: string; posId: string; actualAmount: number }[]>();
   for (const row of combined.brandDoors) {
     const door = doors.find(item => item.siteCode === siteKey(row.siteCode));
-    if (!door?.posId || !door.counterId || !door.hasBa) continue;
+    const posId = door?.posId ?? null;
+    const covered = !!posId && !!owners?.some(owner => owner.posIds.includes(posId));
+    if (!door?.posId || !door.counterId || (!door.hasBa && !covered)) continue;
     const wanted = (BRAND_NAMES[row.brandCode] || row.brandCode).toLowerCase();
     const brand = brands.find(item => brandMatchesCode(item.name, row.brandCode) || item.name.toLowerCase() === wanted);
     if (!brand) continue;
@@ -337,7 +341,8 @@ export async function registerRoutes(
       storage.getUserPosAssignments(),
       commissionRepo().listCounters(),
     ]);
-    const affected = attachStaff(doorsInReport(channel, month, existing), locations, users, assignments, counters);
+    const owners = await monthDoorOwners(month);
+    const affected = attachStaff(doorsInReport(channel, month, existing), locations, users, assignments, counters, owners);
     const posIds = Array.from(new Set(affected.map(door => door.posId).filter((id): id is string => !!id)));
     await deleteUpload(channel, month, kind);
     await commissionRepo().removeActualsForPos(month, posIds);

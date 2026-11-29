@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import {
   BarChart3, Tag, Settings, Gift, Trophy, FileSpreadsheet,
-  LayoutDashboard, Moon, Sun, LogOut, Package, Menu, CalendarDays, ClipboardList, Target, Wallet, Boxes,
+  LayoutDashboard, Moon, Sun, LogOut, Package, Menu, CalendarDays, ClipboardList, Target, Wallet, Boxes, Store,
 } from "lucide-react";
 
 import ManagementDashboard from "./dashboard/management-dashboard";
@@ -19,6 +19,7 @@ import ActualsPage from "./dashboard/actuals";
 import TargetsPage from "./dashboard/targets";
 import PayPage from "./dashboard/pay";
 import ChannelSalesPage from "./dashboard/channel-sales";
+import StoreCombinationPage from "./dashboard/store-combination";
 import { canUseOfficeScreens } from "@shared/access";
 
 export const CHART_COLORS = [
@@ -35,6 +36,7 @@ const navItems = [
   { path: "/dashboard/promotions", label: "Promotions", icon: Gift, roles: ["management", "admin"] },
   { path: "/dashboard/incentives", label: "Incentive Tracking", icon: Trophy, roles: ["management", "admin"] },
   { path: "/dashboard/reconciliation", label: "POS Reconciliation", icon: FileSpreadsheet, roles: ["management", "admin", "sales_manager"] },
+  { path: "/dashboard/stores", label: "Store combination", icon: Store, roles: ["management", "admin", "sales_manager", "brand_manager"] },
   { path: "/dashboard/duty", label: "Duty Record", icon: CalendarDays, roles: ["admin", "sales_manager"] },
   { path: "/dashboard/actuals", label: "Monthly Actuals", icon: ClipboardList, roles: ["admin", "sales_manager"] },
   { path: "/dashboard/channel-sales", label: "Product dynamics", icon: Boxes, roles: ["management", "admin", "sales_manager", "brand_manager"] },
@@ -53,6 +55,7 @@ export default function Dashboard() {
   const [isIncentives] = useRoute("/dashboard/incentives");
   const [isReconciliation] = useRoute("/dashboard/reconciliation");
   const [isSettings] = useRoute("/dashboard/settings");
+  const [isStores] = useRoute("/dashboard/stores");
   const [isDuty] = useRoute("/dashboard/duty");
   const [isActuals] = useRoute("/dashboard/actuals");
   const [isChannelSales] = useRoute("/dashboard/channel-sales");
@@ -71,6 +74,7 @@ export default function Dashboard() {
     (path === "/dashboard/incentives" && isIncentives) ||
     (path === "/dashboard/reconciliation" && isReconciliation) ||
     (path === "/dashboard/settings" && isSettings) ||
+    (path === "/dashboard/stores" && isStores) ||
     (path === "/dashboard/duty" && isDuty) ||
     (path === "/dashboard/actuals" && isActuals) ||
     (path === "/dashboard/channel-sales" && isChannelSales) ||
@@ -104,6 +108,7 @@ export default function Dashboard() {
               (item.path === "/dashboard/incentives" && isIncentives) ||
               (item.path === "/dashboard/reconciliation" && isReconciliation) ||
               (item.path === "/dashboard/settings" && isSettings) ||
+              (item.path === "/dashboard/stores" && isStores) ||
               (item.path === "/dashboard/duty" && isDuty) ||
               (item.path === "/dashboard/actuals" && isActuals) ||
               (item.path === "/dashboard/channel-sales" && isChannelSales) ||
@@ -187,6 +192,7 @@ export default function Dashboard() {
           {isIncentives && <IncentiveTracking />}
           {isReconciliation && <PosReconciliation />}
           {isSettings && <SettingsPage />}
+          {isStores && <StoreCombinationPage />}
           {isDuty && <DutyPage />}
           {isActuals && <ActualsPage />}
           {isChannelSales && <ChannelSalesPage />}
