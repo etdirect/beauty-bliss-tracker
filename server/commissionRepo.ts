@@ -328,6 +328,10 @@ class PgRepo implements CommissionRepo {
     await this.locked(counterId, month);
     const old = await this.listDuty(counterId, month);
     for (const day of days) {
+      if (!day.status) {
+        await this.q(`DELETE FROM duty_days WHERE counter_id = $1 AND date = $2`, [counterId, day.date]);
+        continue;
+      }
       await this.q(
         `INSERT INTO duty_days (id, counter_id, pos_id, date, regular_user_id, status, part_time_user_id, substitution_type, note, updated_by, updated_at, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
@@ -663,6 +667,10 @@ class MemRepo implements CommissionRepo {
     this.assert(counterId, month);
     const old = await this.listDuty(counterId, month);
     for (const day of days) {
+      if (!day.status) {
+        this.duty = this.duty.filter(d => !(d.counterId === counterId && d.date === day.date));
+        continue;
+      }
       const idx = this.duty.findIndex(d => d.counterId === counterId && d.date === day.date);
       const row: DutyRow = { ...day, id: idx >= 0 ? this.duty[idx].id : randomUUID(), counterId };
       if (idx >= 0) this.duty[idx] = row;

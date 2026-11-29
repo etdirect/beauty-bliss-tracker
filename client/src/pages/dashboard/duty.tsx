@@ -44,7 +44,7 @@ export default function DutyPage() {
   const [bulkFrom, setBulkFrom] = useState("");
   const [bulkTo, setBulkTo] = useState("");
   const [bulkStatus, setBulkStatus] = useState("ANNUAL_LEAVE");
-  const [bulkShop, setBulkShop] = useState("");
+  const [doorId, setDoorId] = useState("");
 
   const { data: counters = [] } = useQuery<any[]>({ queryKey: ["/api/commission/counters"] });
   const counter = counters.find(c => c.id === counterId) ?? counters[0];
@@ -63,18 +63,40 @@ export default function DutyPage() {
   });
   const monthShops = data?.shops ?? [];
   const multi = monthShops.length > 1;
+  const selectedDoor = monthShops.find(shop => shop.posId === doorId) ?? (multi ? monthShops[0] : undefined);
+
+  useEffect(() => {
+    if (!multi) return;
+    if (!monthShops.some(shop => shop.posId === doorId)) setDoorId(monthShops[0]?.posId || "");
+  }, [multi, monthShops, doorId]);
   const { data: people = [] } = useQuery<any[]>({ queryKey: ["/api/commission/roster-users"] });
   const { data: locations = [] } = useQuery<PosLike[]>({ queryKey: ["/api/pos-locations"] });
   const { data: assignments = [] } = useQuery<{ userId: string; posId: string }[]>({ queryKey: ["/api/user-pos-assignments"] });
 
   const shopIds = useMemo(() => monthShops.map(shop => shop.posId), [data]);
 
+  const shopLabel = (shop: { shopCode: string; storeName?: string }) => {
+    const name = (shop.storeName || "").trim();
+    if (!name || name.toUpperCase() === shop.shopCode.toUpperCase()) return shop.shopCode;
+    return `${shop.shopCode} ${name}`;
+  };
+
+  const doorsFor = (c: any) => {
+    if (c.id === counter?.id && monthShops.length > 0) return monthShops.length > 1 ? monthShops : [];
+    const members = (c.members ?? []).filter((m: any) => m.posId);
+    if (c.id === counter?.id && monthShops.length === 1) return [];
+    if (c.code === "AEON" || members.length > 1) {
+      return members.map((m: any) => ({ posId: m.posId as string, shopCode: m.shopCode as string, storeName: m.storeName as string | undefined }));
+    }
+    return [];
+  };
+
   const labelFor = (c: any) => {
     const named = (c.members ?? []).find((m: any) => m.storeName);
     if (named?.storeName) return counterLabel(c.channel, named.storeName, c.name);
     const loc = (c.members ?? [])
       .map((m: any) => matchPos(locations, c.channel, m.shopCode))
-      .find((loc: PosLike | undefined) => loc?.storeName);
+      .find((item: PosLike | undefined) => item?.storeName);
     return loc ? counterLabel(c.channel, loc.storeName, c.name) : c.name;
   };
 
@@ -126,13 +148,13 @@ export default function DutyPage() {
   }, [data, counter, month, multi, stationedId, shopIds]);
 
   const weeks = useMemo(() => days.map(day => {
-    if (!stationedId || month < PREFILL_FROM || day.regularUserId) return day;
-    return { ...day, regularUserId: stationedId, status: day.status || "WORKED", posId: day.posId || (multi ? null : shopIds[0] || null) };
+    if (multi || !stationedId || month < PREFILL_FROM || day.regularUserId) return day;
+    return { ...day, regularUserId: stationedId, status: day.status || "WORKED", posId: day.posId || shopIds[0] || null };
   }), [days, stationedId, month, shopIds, multi]);
 
   const save = useMutation({
     mutationFn: async () => {
-      const payload = weeks.filter(d => d.status).map(d => ({ ...d, status: d.status || "WORKED" }));
+      const payload = weeks.filter(d => multi || d.status).map(d => ({ ...d, status: d.status || "" }));
       await apiRequest("PUT", "/api/commission/duty", { counterId: activeId, month, days: payload });
     },
     onSuccess: () => {
@@ -158,12 +180,12 @@ export default function DutyPage() {
     if (!bulkFrom || !bulkTo) return;
     setDays(prev => prev.map(d => {
       if (d.date < bulkFrom || d.date > bulkTo) return d;
-      const shop = multi ? (bulkShop || d.posId) : (monthShops[0]?.posId || d.posId);
-      return { ...d, posId: shop, status: bulkStatus, substitutionType: bulkStatus === "WORKED" ? null : (d.substitutionType || "planned") };
+      const shop = multi ? (selectedDoor?.posId || null) : (monthShops[0]?.posId || d.posId);
+      return { ...d, posId: shop, status: bulkStatus, regularUserId: d.regularUserId || stationedId, substitutionType: bulkStatus === "WORKED" ? null : (d.substitutionType || "planned") };
     }));
   };
 
-  const fullTimeDays = weeks.filter(d => d.regularUserId && (baById.get(d.regularUserId)?.canViewHistory || d.regularUserId === stationedId)).length;
+  const fullTimeDays = weeks.filter(d => (multi ? d.posId === selectedDoor?.posId : true) && d.regularUserId && (baById.get(d.regularUserId)?.canViewHistory || d.regularUserId === stationedId)).length;
   const partTimeDays = days.filter(d => {
     const person = d.regularUserId ? baById.get(d.regularUserId) : null;
     return !!person && !person.canViewHistory;
@@ -203,15 +225,32 @@ export default function DutyPage() {
         <div>
           <h2 className="text-xl font-semibold">Duty record</h2>
           <p className="text-sm text-muted-foreground">From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days and name the part-timer covering them. Until you save, commission uses the 6-rest-day estimate.</p>
-          {monthShops.length > 0 && (
-            <p className="text-sm text-muted-foreground">Doors this month: {monthShops.map(shop => shop.shopCode).join(", ")}. {data?.mixSet ? "Set on Store combination." : "Usual doors. Change a month on Store combination."}</p>
+          {multi && (
+            <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. {data?.mixSet ? "Doors come from Store combination." : "These are her usual doors. Change a month on Store combination."}</p>
           )}
         </div>
         <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-40" />
-        <Select value={activeId} onValueChange={setCounterId}>
-          <SelectTrigger className="w-56"><SelectValue placeholder="Counter" /></SelectTrigger>
+        <Select
+          value={multi && selectedDoor ? `${activeId}::${selectedDoor.posId}` : activeId}
+          onValueChange={value => {
+            const [nextCounter, nextDoor] = value.split("::");
+            setCounterId(nextCounter);
+            if (nextDoor) setDoorId(nextDoor);
+          }}
+        >
+          <SelectTrigger className="w-72"><SelectValue placeholder="Counter" /></SelectTrigger>
           <SelectContent>
-            {counters.map(c => <SelectItem key={c.id} value={c.id}>{labelFor(c)}</SelectItem>)}
+            {counters.flatMap(c => {
+              const doors = doorsFor(c);
+              if (doors.length > 1) {
+                return doors.map(shop => (
+                  <SelectItem key={`${c.id}::${shop.posId}`} value={`${c.id}::${shop.posId}`}>
+                    {counterLabel(c.channel, shopLabel(shop), c.name)}
+                  </SelectItem>
+                ));
+              }
+              return [<SelectItem key={c.id} value={c.id}>{labelFor(c)}</SelectItem>];
+            })}
           </SelectContent>
         </Select>
         {stationedName && <span className={`text-sm font-medium ${FULL_TIME_TEXT}`}>Full-time BA: {stationedName}</span>}
@@ -238,15 +277,6 @@ export default function DutyPage() {
         <CardContent className="flex flex-wrap gap-2 items-end">
           <div><Label className="text-xs">From</Label><Input type="date" value={bulkFrom} onChange={e => setBulkFrom(e.target.value)} className="w-40" /></div>
           <div><Label className="text-xs">To</Label><Input type="date" value={bulkTo} onChange={e => setBulkTo(e.target.value)} className="w-40" /></div>
-          {multi && (
-            <div>
-              <Label className="text-xs">Shop</Label>
-              <Select value={bulkShop} onValueChange={setBulkShop}>
-                <SelectTrigger className="w-28"><SelectValue placeholder="Shop" /></SelectTrigger>
-                <SelectContent>{monthShops.map(shop => <SelectItem key={shop.posId} value={shop.posId}>{shop.shopCode}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-          )}
           <div>
             <Label className="text-xs">Status</Label>
             <Select value={bulkStatus} onValueChange={setBulkStatus}>
@@ -259,26 +289,37 @@ export default function DutyPage() {
       </Card>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-        {weeks.map(day => (
-          <div key={day.date} className={`rounded-lg border p-2 space-y-1 ${dayCardClass(day.regularUserId)}`}>
+        {weeks.map(day => {
+          const elsewhere = multi && !!day.posId && day.posId !== selectedDoor?.posId;
+          const otherDoor = monthShops.find(shop => shop.posId === day.posId);
+          const here = !multi || day.posId === selectedDoor?.posId;
+          return (
+          <div key={day.date} className={`rounded-lg border p-2 space-y-1 ${elsewhere ? "bg-muted/40" : dayCardClass(here ? day.regularUserId : null)}`}>
             <div className="text-xs font-medium">{day.date.slice(8)}</div>
-            {multi && (
-              <Select value={day.posId || "none"} onValueChange={v => update(day.date, { posId: v === "none" ? null : v, status: day.status || "WORKED" })}>
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Shop" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Not in store</SelectItem>
-                  {monthShops.map(shop => <SelectItem key={shop.posId} value={shop.posId}>{shop.shopCode}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-            <Select value={day.status || "unset"} onValueChange={v => update(day.date, { status: v === "unset" ? "" : v, substitutionType: v === "WORKED" || v === "unset" ? null : (day.substitutionType || "planned") })}>
+            {elsewhere ? (
+              <p className="text-xs text-muted-foreground">At {otherDoor ? shopLabel(otherDoor) : "the other door"}</p>
+            ) : (
+            <Select
+              value={multi ? ((here && day.posId) ? (day.status || "away") : "away") : (day.status || "WORKED")}
+              onValueChange={v => update(day.date, v === "away" ? {
+                status: "",
+                posId: null,
+                substitutionType: null,
+              } : {
+                status: v,
+                posId: multi ? (selectedDoor?.posId || null) : (day.posId || monthShops[0]?.posId || null),
+                regularUserId: day.regularUserId || stationedId,
+                substitutionType: v === "WORKED" ? null : (day.substitutionType || "planned"),
+              })}
+            >
               <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {multi && <SelectItem value="unset">Not set</SelectItem>}
+                {multi && <SelectItem value="away">Not at this door</SelectItem>}
                 {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
               </SelectContent>
             </Select>
-            {day.status && day.status !== "WORKED" && (
+            )}
+            {!elsewhere && day.status && day.status !== "WORKED" && day.posId && (
               <>
                 <Select value={day.substitutionType || "planned"} onValueChange={v => update(day.date, { substitutionType: v })}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
@@ -296,7 +337,7 @@ export default function DutyPage() {
                 </Select>
               </>
             )}
-            {(bas.length > 0 || stationedId) && (
+            {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (
               <Select value={day.regularUserId || "none"} onValueChange={v => update(day.date, { regularUserId: v === "none" ? null : v })}>
                 <SelectTrigger className={`h-8 text-xs font-medium ${baTextClass(day.regularUserId)}`}><SelectValue placeholder="BA" /></SelectTrigger>
                 <SelectContent>
@@ -320,7 +361,8 @@ export default function DutyPage() {
               </Select>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
       <Button onClick={() => save.mutate()} disabled={locked || save.isPending}>Save duty record</Button>
     </div>
