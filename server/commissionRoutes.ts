@@ -25,6 +25,7 @@ import {
   monthEditDecision,
   payRouteDecision,
 } from "@shared/access";
+import { partTimerDayCost } from "@shared/commission";
 import { posIdsForCounter } from "@shared/scheme";
 import { previousMonths } from "@shared/hkTime";
 
@@ -544,13 +545,17 @@ export function registerCommissionRoutes(app: Express) {
     if (!canSeePay(user.role)) return deny(res);
     const month = String(req.query.month || "");
     const counters = await activeCounters();
-    const rows = [];
+    const users = await storage.getUsers();
+    const nameOf = (id: string | null) => users.find(person => person.id === id)?.name ?? "Part-timer";
+    const fullTime = [];
+    const partTime = [];
     for (const counter of counters) {
       const calc = await calculateCounter(counter, month, false);
       const bas = await baForCounter(counter);
       const primary = bas[0];
       const salary = primary ? (await commissionRepo().salaryFor(primary.id, month)) ?? calc.settings.defaultBasicSalary : null;
-      rows.push({
+      const status = await commissionRepo().monthStatus(counter.id, month);
+      fullTime.push({
         counterId: counter.id,
         code: counter.code,
         name: counter.name,
@@ -563,12 +568,37 @@ export function registerCommissionRoutes(app: Express) {
         commission: calc.result.commission,
         salary,
         income: salary == null ? null : salary + calc.result.commission,
-        partTimerCost: calc.result.partTimerCost,
-        status: await commissionRepo().monthStatus(counter.id, month),
+        status,
         targetsPublished: calc.targets.length > 0,
       });
+      const salesByDate = new Map(calc.result.days.map(day => [day.date, day.sales]));
+      const byPerson = new Map<string, { days: number; pay: number }>();
+      for (const duty of calc.fig.duty) {
+        if (duty.status === "WORKED" || !duty.substitutionType) continue;
+        const key = duty.partTimeUserId || "unnamed";
+        const current = byPerson.get(key) ?? { days: 0, pay: 0 };
+        current.days += 1;
+        current.pay += partTimerDayCost(
+          salesByDate.get(duty.date) ?? 0,
+          duty.substitutionType,
+          calc.settings.partTimeDayRate,
+          calc.settings.partTimePlannedRate,
+          calc.settings.partTimeUnexpectedRate,
+        );
+        byPerson.set(key, current);
+      }
+      for (const [personId, pay] of Array.from(byPerson.entries())) {
+        partTime.push({
+          counterId: counter.id,
+          counterName: counter.name,
+          baId: personId === "unnamed" ? null : personId,
+          baName: personId === "unnamed" ? "No name chosen" : nameOf(personId),
+          days: pay.days,
+          pay: pay.pay,
+        });
+      }
     }
-    res.json({ rows, canReopen: canReopenMonth(user.role) });
+    res.json({ fullTime, partTime, canReopen: canReopenMonth(user.role) });
   });
 
   app.get("/api/pay/me", async (req, res) => {

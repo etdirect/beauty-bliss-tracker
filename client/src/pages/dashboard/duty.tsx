@@ -164,10 +164,13 @@ export default function DutyPage() {
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
 
-  const partTimers = people.filter(p => p.role === "part_time");
   const bas = people.filter(p => p.role === "ba").slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const fullTimeBas = bas.filter(p => p.canViewHistory);
   const partTimeBas = bas.filter(p => !p.canViewHistory);
+  const partTimers = [
+    ...partTimeBas,
+    ...people.filter((p: any) => p.role === "part_time" && !partTimeBas.some(person => person.id === p.id)),
+  ].sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const baById = new Map(bas.map(p => [p.id, p]));
   const locked = data?.status === "locked";
   const unset = multi ? days.filter(d => !d.posId).length : 0;

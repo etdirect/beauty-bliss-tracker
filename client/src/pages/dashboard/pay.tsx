@@ -42,38 +42,68 @@ export default function PayPage() {
         </div>
         <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-40" />
       </div>
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/50">
-            <tr>
-              {["Counter", "BA", "Basis", "Counted sales", "Achievement", "Commission", "Salary", "Income", "Part-timer cost", ""].map(h => (
-                <th key={h} className="text-left p-2 font-medium">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(data?.rows ?? []).map((row: any) => (
-              <tr key={row.counterId} className="border-t">
-                <td className="p-2">{row.name}</td>
-                <td className="p-2">{row.baName}</td>
-                <td className="p-2">{basisLabel(row.basis, row.dutyIncomplete)}{row.targetsPublished ? "" : " · targets not published"}</td>
-                <td className="p-2 tabular-nums">{formatHk(row.countedSales)}</td>
-                <td className="p-2 tabular-nums">{Math.round(row.achievement * 100)}%</td>
-                <td className="p-2 tabular-nums">{formatHk(row.commission)}</td>
-                <td className="p-2 tabular-nums">{formatHk(row.salary)}</td>
-                <td className="p-2 tabular-nums">{formatHk(row.income)}</td>
-                <td className="p-2 tabular-nums">{formatHk(row.partTimerCost)}</td>
-                <td className="p-2">
-                  {row.status === "locked" ? (
-                    user?.role === "admin" && <Button size="sm" variant="outline" onClick={() => act.mutate({ path: "/api/pay/reopen", counterId: row.counterId })}>Reopen</Button>
-                  ) : (
-                    <Button size="sm" variant="outline" onClick={() => act.mutate({ path: "/api/pay/lock", counterId: row.counterId })}>Lock</Button>
-                  )}
-                </td>
+      <div>
+        <h3 className="text-sm font-semibold mb-2">Full-time BA</h3>
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50">
+              <tr>
+                {["Counter", "BA", "Basis", "Counted sales", "Achievement", "Commission", "Salary", "Income", ""].map(h => (
+                  <th key={h} className="text-left p-2 font-medium">{h}</th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(data?.fullTime ?? []).map((row: any) => (
+                <tr key={row.counterId} className="border-t">
+                  <td className="p-2">{row.name}</td>
+                  <td className="p-2">{row.baName}</td>
+                  <td className="p-2">{basisLabel(row.basis, row.dutyIncomplete)}{row.targetsPublished ? "" : " · targets not published"}</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.countedSales)}</td>
+                  <td className="p-2 tabular-nums">{Math.round(row.achievement * 100)}%</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.commission)}</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.salary)}</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.income)}</td>
+                  <td className="p-2">
+                    {row.status === "locked" ? (
+                      user?.role === "admin" && <Button size="sm" variant="outline" onClick={() => act.mutate({ path: "/api/pay/reopen", counterId: row.counterId })}>Reopen</Button>
+                    ) : (
+                      <Button size="sm" variant="outline" onClick={() => act.mutate({ path: "/api/pay/lock", counterId: row.counterId })}>Lock</Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3 className="text-sm font-semibold mb-2">Part-time BA</h3>
+        <p className="text-xs text-muted-foreground mb-2">Pay for a covered day is the day rate plus that day’s sales percentage. Each person is listed separately.</p>
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50">
+              <tr>
+                {["Counter", "BA", "Days covered", "Pay"].map(h => (
+                  <th key={h} className="text-left p-2 font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {(data?.partTime ?? []).map((row: any) => (
+                <tr key={`${row.counterId}-${row.baId ?? row.baName}`} className="border-t">
+                  <td className="p-2">{row.counterName}</td>
+                  <td className="p-2">{row.baName}</td>
+                  <td className="p-2 tabular-nums">{row.days}</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.pay)}</td>
+                </tr>
+              ))}
+              {(data?.partTime ?? []).length === 0 && (
+                <tr><td className="p-2 text-muted-foreground" colSpan={4}>No part-time cover this month.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

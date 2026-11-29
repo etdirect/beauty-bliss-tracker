@@ -113,9 +113,17 @@ export function posIdsForCounter(
   }
   if (codes.size === 0 && counter.code && counter.code !== "AEON") codes.add(counter.code);
   for (const code of codes) {
-    for (const loc of locations) {
-      if (matchPos([loc], counter.channel || "", code)) ids.add(loc.id);
+    const want = code.toUpperCase();
+    const byCode = locations.filter(loc => {
+      const one = matchPos([loc], counter.channel || "", code);
+      return !!one && shopCodeOf(one.storeCode) === want;
+    });
+    if (byCode.length > 0) {
+      for (const loc of byCode) ids.add(loc.id);
+      continue;
     }
+    const hinted = matchPos(locations, counter.channel || "", code);
+    if (hinted) ids.add(hinted.id);
   }
   if (ids.size === 0) {
     for (const loc of locations) {
