@@ -67,6 +67,8 @@ export interface DutyRow {
   status: DutyStatus;
   partTimeUserId: string | null;
   substitutionType: SubstitutionType | null;
+  /** Hours the cover person worked. Empty on a normal worked day. */
+  coverHours?: number | null;
   note: string | null;
 }
 
@@ -148,6 +150,8 @@ export interface CommissionRepo {
   saveStepPlan(plan: StepPlan, userId: string): Promise<void>;
   salaryFor(userId: string, month: string): Promise<number | null>;
   setSalary(userId: string, month: string, amount: number, editorId: string): Promise<void>;
+  hourlyRateFor(userId: string, month: string): Promise<number | null>;
+  setHourlyRate(userId: string, month: string, amount: number, editorId: string): Promise<void>;
   getProjection(userId: string, month: string, counterId: string): Promise<ProjectionRow | null>;
   setProjection(row: ProjectionRow): Promise<void>;
   monthStatus(counterId: string, month: string): Promise<"open" | "locked">;
@@ -333,13 +337,13 @@ class PgRepo implements CommissionRepo {
         continue;
       }
       await this.q(
-        `INSERT INTO duty_days (id, counter_id, pos_id, date, regular_user_id, status, part_time_user_id, substitution_type, note, updated_by, updated_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+        `INSERT INTO duty_days (id, counter_id, pos_id, date, regular_user_id, status, part_time_user_id, substitution_type, note, cover_hours, updated_by, updated_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
          ON CONFLICT (counter_id, date) DO UPDATE SET
            pos_id = EXCLUDED.pos_id, regular_user_id = EXCLUDED.regular_user_id, status = EXCLUDED.status,
            part_time_user_id = EXCLUDED.part_time_user_id, substitution_type = EXCLUDED.substitution_type,
-           note = EXCLUDED.note, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
-        [randomUUID(), counterId, day.posId, day.date, day.regularUserId, day.status, day.partTimeUserId, day.substitutionType, day.note, userId, now()],
+           note = EXCLUDED.note, cover_hours = EXCLUDED.cover_hours, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+        [randomUUID(), counterId, day.posId, day.date, day.regularUserId, day.status, day.partTimeUserId, day.substitutionType, day.note, coverHoursOf(day), userId, now()],
       );
     }
     await audit(this.q, null, "duty_days", `${counterId}:${month}`, old, days, userId);
@@ -491,6 +495,26 @@ class PgRepo implements CommissionRepo {
     await audit(this.q, null, "ba_pay", `${userId}:${month}`, { old }, { amount }, editorId);
   }
 
+  async hourlyRateFor(userId: string, month: string): Promise<number | null> {
+    const { rows } = await this.q(
+      `SELECT hourly_rate FROM ba_hourly_rate WHERE user_id=$1 AND month<=$2 ORDER BY month DESC LIMIT 1`,
+      [userId, month],
+    );
+    return rows[0] ? Number(rows[0].hourly_rate) : null;
+  }
+
+  async setHourlyRate(userId: string, month: string, amount: number, editorId: string) {
+    const { rows } = await this.q(`SELECT hourly_rate FROM ba_hourly_rate WHERE user_id=$1 AND month=$2`, [userId, month]);
+    const old = rows[0] ? Number(rows[0].hourly_rate) : null;
+    await this.q(
+      `INSERT INTO ba_hourly_rate (id, user_id, month, hourly_rate, updated_by, updated_at, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$6)
+       ON CONFLICT (user_id, month) DO UPDATE SET hourly_rate=EXCLUDED.hourly_rate, updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at`,
+      [randomUUID(), userId, month, amount, editorId, now()],
+    );
+    await audit(this.q, null, "ba_hourly_rate", `${userId}:${month}`, { old }, { amount }, editorId);
+  }
+
   async getProjection(userId: string, month: string, counterId: string): Promise<ProjectionRow | null> {
     const { rows } = await this.q(
       `SELECT * FROM ba_projections WHERE user_id=$1 AND month=$2 AND counter_id=$3`,
@@ -571,11 +595,18 @@ class PgRepo implements CommissionRepo {
   }
 }
 
+function coverHoursOf(day: { status?: string | null; coverHours?: number | null }): number | null {
+  if (!day.status || day.status === "WORKED") return null;
+  const n = Number(day.coverHours);
+  if (!Number.isInteger(n) || n < 1 || n > 10) return null;
+  return n;
+}
+
 function mapDuty(r: any): DutyRow {
   return {
     id: r.id, counterId: r.counter_id, posId: r.pos_id, date: r.date,
     regularUserId: r.regular_user_id, status: r.status, partTimeUserId: r.part_time_user_id,
-    substitutionType: r.substitution_type, note: r.note,
+    substitutionType: r.substitution_type, coverHours: r.cover_hours == null ? null : Number(r.cover_hours), note: r.note,
   };
 }
 function mapActual(r: any): ActualRow {
@@ -619,6 +650,7 @@ class MemRepo implements CommissionRepo {
   counterTargets: CounterTargetRow[] = [];
   steps: StepPlan[] = [];
   pay: { userId: string; month: string; basicSalary: number }[] = [];
+  hourly: { userId: string; month: string; hourlyRate: number }[] = [];
   projections: ProjectionRow[] = [];
   months: { month: string; counterId: string; status: "open" | "locked" }[] = [];
   audit: any[] = [];
@@ -672,7 +704,7 @@ class MemRepo implements CommissionRepo {
         continue;
       }
       const idx = this.duty.findIndex(d => d.counterId === counterId && d.date === day.date);
-      const row: DutyRow = { ...day, id: idx >= 0 ? this.duty[idx].id : randomUUID(), counterId };
+      const row: DutyRow = { ...day, coverHours: coverHoursOf(day), id: idx >= 0 ? this.duty[idx].id : randomUUID(), counterId };
       if (idx >= 0) this.duty[idx] = row;
       else this.duty.push(row);
     }
@@ -732,6 +764,17 @@ class MemRepo implements CommissionRepo {
     if (idx >= 0) this.pay[idx].basicSalary = amount;
     else this.pay.push({ userId, month, basicSalary: amount });
     await this.touchAudit("ba_pay", `${userId}:${month}`, { old }, { amount }, editorId);
+  }
+  async hourlyRateFor(userId: string, month: string) {
+    const rows = this.hourly.filter(p => p.userId === userId && p.month <= month).sort((a, b) => b.month.localeCompare(a.month));
+    return rows[0]?.hourlyRate ?? null;
+  }
+  async setHourlyRate(userId: string, month: string, amount: number, editorId: string) {
+    const idx = this.hourly.findIndex(p => p.userId === userId && p.month === month);
+    const old = idx >= 0 ? this.hourly[idx].hourlyRate : null;
+    if (idx >= 0) this.hourly[idx].hourlyRate = amount;
+    else this.hourly.push({ userId, month, hourlyRate: amount });
+    await this.touchAudit("ba_hourly_rate", `${userId}:${month}`, { old }, { amount }, editorId);
   }
   async getProjection(userId: string, month: string, counterId: string) {
     return this.projections.find(p => p.userId === userId && p.month === month && p.counterId === counterId) ?? null;
@@ -864,7 +907,7 @@ export async function ensureCommissionSchema() {
     );
     CREATE TABLE IF NOT EXISTS duty_days (
       id TEXT PRIMARY KEY, counter_id TEXT NOT NULL, pos_id TEXT, date TEXT NOT NULL, regular_user_id TEXT,
-      status TEXT NOT NULL, part_time_user_id TEXT, substitution_type TEXT, note TEXT,
+      status TEXT NOT NULL, part_time_user_id TEXT, substitution_type TEXT, note TEXT, cover_hours REAL,
       updated_by TEXT, updated_at TEXT, created_at TEXT NOT NULL, UNIQUE (counter_id, date)
     );
     CREATE TABLE IF NOT EXISTS monthly_targets (
@@ -892,6 +935,10 @@ export async function ensureCommissionSchema() {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, month TEXT NOT NULL, basic_salary REAL NOT NULL,
       updated_by TEXT, updated_at TEXT, created_at TEXT NOT NULL, UNIQUE (user_id, month)
     );
+    CREATE TABLE IF NOT EXISTS ba_hourly_rate (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, month TEXT NOT NULL, hourly_rate REAL NOT NULL,
+      updated_by TEXT, updated_at TEXT, created_at TEXT NOT NULL, UNIQUE (user_id, month)
+    );
     CREATE TABLE IF NOT EXISTS ba_pay_history (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, month TEXT NOT NULL, old_salary REAL, new_salary REAL NOT NULL,
       changed_by TEXT, changed_at TEXT NOT NULL
@@ -912,6 +959,7 @@ export async function ensureCommissionSchema() {
   `);
   await q(`ALTER TABLE brand_pos_availability ADD COLUMN IF NOT EXISTS is_priority BOOLEAN NOT NULL DEFAULT false`);
   await q(`ALTER TABLE monthly_targets ADD COLUMN IF NOT EXISTS manual_amount REAL`);
+  await q(`ALTER TABLE duty_days ADD COLUMN IF NOT EXISTS cover_hours REAL`);
   await q(`UPDATE users SET role = 'admin' WHERE lower(username) = 'admin' AND role = 'management'`);
 
   const repo = new PgRepo(q);

@@ -1,8 +1,6 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, Redirect } from "wouter";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,13 +17,11 @@ function basisLabel(basis: string, incomplete: boolean) {
 
 export default function MyCommission() {
   const { user } = useAuth();
-  const { toast } = useToast();
   const [month, setMonth] = useState(hkMonth());
   const [counterId, setCounterId] = useState("");
   const [projected, setProjected] = useState("");
   const [restDays, setRestDays] = useState("");
   const [achievement, setAchievement] = useState("");
-  const [salary, setSalary] = useState("");
 
   const query = `/api/pay/me?month=${month}` +
     (counterId ? `&counterId=${counterId}` : "") +
@@ -40,18 +36,6 @@ export default function MyCommission() {
       if (!res.ok) throw new Error(await res.text());
       return res.json();
     },
-  });
-
-  const saveSalary = useMutation({
-    mutationFn: async () => {
-      await apiRequest("PUT", "/api/pay/salary", { userId: user?.id, month, basicSalary: Number(salary) });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["pay-me"] });
-      toast({ title: "Salary updated" });
-      setSalary("");
-    },
-    onError: (err: Error) => toast({ title: "Could not update salary", description: err.message, variant: "destructive" }),
   });
 
   if (user?.role !== "ba") return <Redirect to="/" />;
@@ -115,7 +99,7 @@ export default function MyCommission() {
             <div>Guaranteed {formatHk(data?.G)}</div>
             <div>Extra {formatHk(data?.E)}</div>
             <div>Commission {formatHk(data?.commission)}</div>
-            <div>Basic salary {formatHk(data?.salary)}</div>
+            <div>{user?.canViewHistory ? "Basic salary" : "Hourly rate"} {formatHk(user?.canViewHistory ? data?.salary : data?.hourlyRate)}</div>
           </div>
           {data?.next && (
             <p className="sm:col-span-2 text-muted-foreground">
@@ -152,13 +136,10 @@ export default function MyCommission() {
       )}
 
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Basic salary</CardTitle></CardHeader>
-        <CardContent className="flex gap-2 items-end">
-          <div>
-            <Label className="text-xs">New basic salary for {month}</Label>
-            <Input value={salary} onChange={e => setSalary(e.target.value)} className="w-40" inputMode="decimal" />
-          </div>
-          <Button onClick={() => saveSalary.mutate()} disabled={salary === "" || data?.status === "locked" || saveSalary.isPending}>Save</Button>
+        <CardHeader className="pb-2"><CardTitle className="text-sm">{user?.canViewHistory ? "Basic salary" : "Hourly rate"}</CardTitle></CardHeader>
+        <CardContent className="text-sm">
+          <p>{user?.canViewHistory ? "Basic salary" : "Hourly rate"} for {month}: <span className="font-medium">{formatHk(user?.canViewHistory ? data?.salary : data?.hourlyRate)}</span></p>
+          <p className="text-xs text-muted-foreground mt-1">This is set in Settings. You can see it here, and it cannot be changed from this page.</p>
         </CardContent>
       </Card>
     </div>

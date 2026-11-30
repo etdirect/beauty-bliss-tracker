@@ -124,6 +124,9 @@ export async function calculateCounter(counter: SchemeCounter, month: string, us
   const targets = (await repo.listBrandTargets(counter.id, month)).filter(t => t.status === "published");
   const brandSource = useToDateBrands && month >= hkToday().slice(0, 7) ? fig.brandsToDate : fig.brands;
   const shopsWithActual = Array.from(fig.shopActual.keys());
+  const coverIds = Array.from(new Set(fig.duty.map(d => d.partTimeUserId).filter((id): id is string => !!id)));
+  const hourlyByUser = new Map<string, number | null>();
+  for (const id of coverIds) hourlyByUser.set(id, await repo.hourlyRateFor(id, month));
   const result = calculateMonth({
     month,
     aeon: ids.length > 1,
@@ -133,7 +136,14 @@ export async function calculateCounter(counter: SchemeCounter, month: string, us
       return { posId, date, amount };
     }),
     duty: fig.duty.length
-      ? fig.duty.map(d => ({ date: d.date, posId: d.posId, status: d.status as DutyStatus, substitutionType: d.substitutionType }))
+      ? fig.duty.map(d => ({
+          date: d.date,
+          posId: d.posId,
+          status: d.status as DutyStatus,
+          substitutionType: d.substitutionType,
+          coverHours: d.coverHours ?? null,
+          hourlyRate: d.partTimeUserId ? hourlyByUser.get(d.partTimeUserId) ?? null : null,
+        }))
       : null,
     shopActuals: shopsWithActual.length ? shopsWithActual.map(posId => ({ posId, amount: fig.shopActual.get(posId) ?? 0 })) : null,
     tiers: tiers.map(stripTier),

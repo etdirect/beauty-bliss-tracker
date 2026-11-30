@@ -13,6 +13,7 @@ import {
   monthlyCommission,
   overallAchievement,
   partTimerDayCost,
+  partTimerDayParts,
   provisionalAmount,
   reconciliationGap,
   stepStartingTarget,
@@ -209,14 +210,27 @@ describe("section 8.2 duty record", () => {
 });
 
 describe("section 8.3 part-timer cost", () => {
-  it("13 planned rest day", () => {
-    cent(partTimerDayCost(DAY, "planned"), 563.333333);
+  const hours = 6;
+  const rate = 80;
+  it("13 planned rest day is hours times rate plus the planned percent of the day's sales", () => {
+    cent(partTimerDayCost(DAY, "planned", hours, rate), 563.333333);
+    cent(partTimerDayParts(DAY, "planned", hours, rate).wage, 480);
   });
-  it("14 unexpected substitution", () => {
-    cent(partTimerDayCost(DAY, "unexpected"), 580);
+  it("14 unexpected substitution uses the higher percent", () => {
+    cent(partTimerDayCost(DAY, "unexpected", hours, rate), 580);
   });
   it("15 six planned days", () => {
-    cent(partTimerDayCost(DAY, "planned") * 6, 3380);
+    cent(partTimerDayCost(DAY, "planned", hours, rate) * 6, 3380);
+  });
+  it("missing hours or hourly rate still counts the sales commission and no wage", () => {
+    const commission = 0.025 * DAY;
+    const noHours = partTimerDayParts(DAY, "planned", null, rate);
+    const noRate = partTimerDayParts(DAY, "planned", hours, null);
+    cent(noHours.commission, commission);
+    expect(noHours.wage).toBe(0);
+    expect(noHours.missingHours).toBe(true);
+    cent(noRate.pay, commission);
+    expect(noRate.missingRate).toBe(true);
   });
 });
 

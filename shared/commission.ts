@@ -149,16 +149,32 @@ export function estimatedCounted(counterSales: number, days: number, restDays = 
   return counterSales * (1 - (restDays / days) * 0.5);
 }
 
+export function partTimerDayParts(
+  daySales: number,
+  substitution: SubstitutionType | null | undefined,
+  hours?: number | null,
+  hourlyRate?: number | null,
+  plannedRate = DEFAULT_SETTINGS.partTimePlannedRate,
+  unexpectedRate = DEFAULT_SETTINGS.partTimeUnexpectedRate,
+) {
+  const percent = substitution === "planned" ? plannedRate : substitution === "unexpected" ? unexpectedRate : 0;
+  if (percent === 0) return { wage: 0, commission: 0, pay: 0, missingHours: false, missingRate: false };
+  const commission = percent * daySales;
+  const missingHours = !(typeof hours === "number" && Number.isInteger(hours) && hours >= 1 && hours <= 10);
+  const missingRate = hourlyRate == null || Number.isNaN(Number(hourlyRate));
+  const wage = missingHours || missingRate ? 0 : hours * Number(hourlyRate);
+  return { wage, commission, pay: wage + commission, missingHours, missingRate };
+}
+
 export function partTimerDayCost(
   daySales: number,
   substitution: SubstitutionType | null | undefined,
-  dayRate = DEFAULT_SETTINGS.partTimeDayRate,
+  hours?: number | null,
+  hourlyRate?: number | null,
   plannedRate = DEFAULT_SETTINGS.partTimePlannedRate,
   unexpectedRate = DEFAULT_SETTINGS.partTimeUnexpectedRate,
 ): number {
-  if (substitution === "planned") return dayRate + plannedRate * daySales;
-  if (substitution === "unexpected") return dayRate + unexpectedRate * daySales;
-  return 0;
+  return partTimerDayParts(daySales, substitution, hours, hourlyRate, plannedRate, unexpectedRate).pay;
 }
 
 export function reconciliationGap(provisional: number, actual: number | null, threshold = 0.05) {
@@ -323,6 +339,8 @@ export interface DutyRecord {
   posId: string | null;
   status: DutyStatus;
   substitutionType?: SubstitutionType | null;
+  coverHours?: number | null;
+  hourlyRate?: number | null;
 }
 
 export interface MonthCalcInput {
@@ -430,7 +448,7 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
     };
   }
 
-  type Raw = DutyDayInput & { posId: string | null; assigned: boolean; costSales: number };
+  type Raw = DutyDayInput & { posId: string | null; assigned: boolean; costSales: number; coverHours: number | null; hourlyRate: number | null };
   const raw: Raw[] = [];
   let dutyIncomplete = false;
 
@@ -447,6 +465,8 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
           assigned: false,
           substitutionType: null,
           costSales: 0,
+          coverHours: null,
+          hourlyRate: null,
         });
         continue;
       }
@@ -459,6 +479,8 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
         assigned: true,
         substitutionType: duty.substitutionType ?? null,
         costSales: sales,
+        coverHours: duty.coverHours ?? null,
+        hourlyRate: duty.hourlyRate ?? null,
       });
       continue;
     }
@@ -472,6 +494,8 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
       assigned: true,
       substitutionType: duty?.substitutionType ?? null,
       costSales: sales,
+      coverHours: duty?.coverHours ?? null,
+      hourlyRate: duty?.hourlyRate ?? null,
     });
   }
 
@@ -520,7 +544,8 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
     partTimerCost += partTimerDayCost(
       day.costSales,
       day.substitutionType,
-      input.partTimeDayRate,
+      day.coverHours,
+      day.hourlyRate,
       input.partTimePlannedRate,
       input.partTimeUnexpectedRate,
     );

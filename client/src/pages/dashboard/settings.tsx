@@ -1,5 +1,7 @@
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useAuth } from "@/App";
+import { canSeePay } from "@shared/access";
+import { hkMonth } from "@shared/hkTime";
 import CommissionSettings from "./commission-settings";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -31,6 +33,52 @@ interface UserPosAssignment {
   id: string;
   userId: string;
   posId: string;
+}
+
+function PersonPayBox({ userId, kind, canEdit }: { userId: string; kind: "salary" | "hourly"; canEdit: boolean }) {
+  const { toast } = useToast();
+  const [month, setMonth] = useState(hkMonth());
+  const [amount, setAmount] = useState("");
+  const { data } = useQuery<{ people: { userId: string; salary: number | null; hourlyRate: number | null }[] }>({
+    queryKey: ["pay-rates", month],
+    enabled: canEdit,
+    queryFn: async () => {
+      const res = await fetch(`/api/pay/rates?month=${month}`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+  });
+  const stored = data?.people?.find(person => person.userId === userId);
+  const storedValue = kind === "salary" ? stored?.salary : stored?.hourlyRate;
+  useEffect(() => {
+    setAmount(storedValue == null ? "" : String(storedValue));
+  }, [userId, month, storedValue]);
+  const save = useMutation({
+    mutationFn: async () => {
+      if (kind === "salary") await apiRequest("PUT", "/api/pay/salary", { userId, month, basicSalary: Number(amount) });
+      else await apiRequest("PUT", "/api/pay/hourly", { userId, month, hourlyRate: Number(amount) });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pay-rates", month] });
+      toast({ title: kind === "salary" ? "Basic salary saved" : "Hourly rate saved" });
+    },
+    onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
+  });
+  if (!canEdit) return null;
+  return (
+    <div className="ml-6 flex flex-wrap items-end gap-2">
+      <div>
+        <Label className="text-xs">{kind === "salary" ? "Basic salary" : "Hourly rate"}</Label>
+        <Input value={amount} onChange={e => setAmount(e.target.value)} className="w-28 h-8" inputMode="decimal" />
+      </div>
+      <div>
+        <Label className="text-xs">Applies from</Label>
+        <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-36 h-8" />
+      </div>
+      <Button size="sm" className="h-8" onClick={() => save.mutate()} disabled={amount.trim() === "" || Number.isNaN(Number(amount)) || save.isPending}>Save</Button>
+      <p className="text-xs text-muted-foreground pb-1">Months before this keep the previous amount.</p>
+    </div>
+  );
 }
 
 export default function SettingsPage() {
@@ -842,6 +890,13 @@ export default function SettingsPage() {
                           Reset PIN
                         </Button>
                       </div>
+                    )}
+
+                    {user.role === "ba" && user.canViewHistory && (
+                      <PersonPayBox userId={user.id} kind="salary" canEdit={canSeePay(authUser?.role)} />
+                    )}
+                    {((user.role === "ba" && !user.canViewHistory) || user.role === "part_time") && (
+                      <PersonPayBox userId={user.id} kind="hourly" canEdit={canSeePay(authUser?.role)} />
                     )}
 
                     {/* POS Assignments — Option B: compact grid with channel/code prefix */}

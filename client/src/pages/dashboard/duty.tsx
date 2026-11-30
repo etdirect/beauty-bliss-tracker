@@ -33,6 +33,7 @@ type Day = {
   regularUserId: string | null;
   partTimeUserId: string | null;
   substitutionType: string | null;
+  coverHours: number | null;
   note: string | null;
 };
 
@@ -132,6 +133,7 @@ export default function DutyPage() {
           regularUserId: row.regularUserId || stationedId,
           partTimeUserId: row.partTimeUserId,
           substitutionType: row.substitutionType,
+          coverHours: row.coverHours ?? null,
           note: row.note,
         };
       }
@@ -142,15 +144,39 @@ export default function DutyPage() {
         regularUserId: multi ? null : stationedId,
         partTimeUserId: null,
         substitutionType: null,
+        coverHours: null,
         note: null,
       };
     }));
   }, [data, counter, month, multi, stationedId, shopIds]);
 
+  const bas = people.filter(p => p.role === "ba").slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const fullTimeBas = bas.filter(p => p.canViewHistory);
+  const partTimeBas = bas.filter(p => !p.canViewHistory);
+  const partTimers = [
+    ...partTimeBas,
+    ...people.filter((p: any) => p.role === "part_time" && !partTimeBas.some(person => person.id === p.id)),
+  ].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const baById = new Map(bas.map(p => [p.id, p]));
+
+  const fullTimeOnDoor = (posId: string | null) => {
+    if (!posId) return fullTimeBas;
+    return fullTimeBas.filter(person => (person.posIds as string[] | undefined)?.includes(posId));
+  };
+  const soleFullTime = (posId: string | null) => {
+    const list = fullTimeOnDoor(posId);
+    return list.length === 1 ? list[0].id : null;
+  };
+
   const weeks = useMemo(() => days.map(day => {
-    if (multi || !stationedId || month < PREFILL_FROM || day.regularUserId) return day;
-    return { ...day, regularUserId: stationedId, status: day.status || "WORKED", posId: day.posId || shopIds[0] || null };
-  }), [days, stationedId, month, shopIds, multi]);
+    let next = day;
+    if (!multi && stationedId && month >= PREFILL_FROM && !day.regularUserId) {
+      next = { ...day, regularUserId: stationedId, status: day.status || "WORKED", posId: day.posId || shopIds[0] || null };
+    }
+    const sole = soleFullTime(next.posId);
+    if (sole && !next.regularUserId) next = { ...next, regularUserId: sole };
+    return next;
+  }), [days, stationedId, month, shopIds, multi, fullTimeBas]);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -164,14 +190,6 @@ export default function DutyPage() {
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
 
-  const bas = people.filter(p => p.role === "ba").slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  const fullTimeBas = bas.filter(p => p.canViewHistory);
-  const partTimeBas = bas.filter(p => !p.canViewHistory);
-  const partTimers = [
-    ...partTimeBas,
-    ...people.filter((p: any) => p.role === "part_time" && !partTimeBas.some(person => person.id === p.id)),
-  ].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  const baById = new Map(bas.map(p => [p.id, p]));
   const locked = data?.status === "locked";
   const unset = multi ? days.filter(d => !d.posId).length : 0;
 
@@ -228,7 +246,7 @@ export default function DutyPage() {
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h2 className="text-xl font-semibold">Duty record</h2>
-          <p className="text-sm text-muted-foreground">From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days and name the part-timer covering them. Until you save, commission uses the 6-rest-day estimate.</p>
+          <p className="text-sm text-muted-foreground">From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. Until you save, commission uses the 6-rest-day estimate.</p>
           {multi && (
             <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. {data?.mixSet ? "Doors come from Store combination." : "These are her usual doors. Change a month on Store combination."}</p>
           )}
@@ -317,6 +335,7 @@ export default function DutyPage() {
                 posId: multi ? (selectedDoor?.posId || null) : (day.posId || monthShops[0]?.posId || null),
                 regularUserId: day.regularUserId || stationedId,
                 substitutionType: v === "WORKED" ? null : (day.substitutionType || "planned"),
+                coverHours: v === "WORKED" ? null : day.coverHours,
               })}
             >
               <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
@@ -342,9 +361,25 @@ export default function DutyPage() {
                     {partTimers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
+                {!soleFullTime(day.posId) && (bas.length > 0 || stationedId) && (
+                  <Select value={day.regularUserId || "none"} onValueChange={v => update(day.date, { regularUserId: v === "none" ? null : v })}>
+                    <SelectTrigger className={`h-8 text-xs font-medium ${baTextClass(day.regularUserId)}`}><SelectValue placeholder="BA" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Regular BA</SelectItem>
+                      {fullTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={FULL_TIME_TEXT}>{p.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                )}
+                <Select value={day.coverHours ? String(day.coverHours) : "none"} onValueChange={v => update(day.date, { coverHours: v === "none" ? null : Number(v) })}>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="No. of hours" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No. of hours</SelectItem>
+                    {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <SelectItem key={n} value={String(n)}>{n} {n === 1 ? "hr" : "hrs"}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </>
             )}
-            {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (
+            {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (!day.status || day.status === "WORKED") && (
               <Select value={day.regularUserId || "none"} onValueChange={v => update(day.date, { regularUserId: v === "none" ? null : v })}>
                 <SelectTrigger className={`h-8 text-xs font-medium ${baTextClass(day.regularUserId)}`}><SelectValue placeholder="BA" /></SelectTrigger>
                 <SelectContent>

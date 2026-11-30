@@ -80,12 +80,12 @@ export default function PayPage() {
       </div>
       <div>
         <h3 className="text-sm font-semibold mb-2">Part-time BA</h3>
-        <p className="text-xs text-muted-foreground mb-2">These are the people named on the rest days in Duty Record. Pay for a covered day is the day rate plus that day’s sales percentage.</p>
+        <p className="text-xs text-muted-foreground mb-2">These are the people named on the rest days in Duty Record. Pay for a covered day is her hours times her hourly rate, plus that day’s full sales times the planned or unexpected cover percentage.</p>
         <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
             <thead className="bg-muted/50">
               <tr>
-                {["Counter", "BA", "Days covered", "Pay"].map(h => (
+                {["Counter", "BA", "Days", "Hours", "Wage", "Commission", "Pay", "Notes"].map(h => (
                   <th key={h} className="text-left p-2 font-medium">{h}</th>
                 ))}
               </tr>
@@ -96,11 +96,15 @@ export default function PayPage() {
                   <td className="p-2">{row.counterName}</td>
                   <td className="p-2">{row.baName}</td>
                   <td className="p-2 tabular-nums">{row.days}</td>
+                  <td className="p-2 tabular-nums">{row.hours}</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.wage)}</td>
+                  <td className="p-2 tabular-nums">{formatHk(row.commission)}</td>
                   <td className="p-2 tabular-nums">{formatHk(row.pay)}</td>
+                  <td className="p-2 text-xs text-muted-foreground">{(row.gaps ?? []).join(", ")}</td>
                 </tr>
               ))}
               {(data?.partTime ?? []).length === 0 && (
-                <tr><td className="p-2 text-muted-foreground" colSpan={4}>No part-time cover this month.</td></tr>
+                <tr><td className="p-2 text-muted-foreground" colSpan={8}>No part-time cover this month.</td></tr>
               )}
             </tbody>
           </table>

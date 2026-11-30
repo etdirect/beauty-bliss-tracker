@@ -25,7 +25,6 @@ export default function CommissionSettings() {
     setForm({
       guaranteedRate: String(s.guaranteedRate * 100),
       defaultBasicSalary: String(s.defaultBasicSalary),
-      partTimeDayRate: String(s.partTimeDayRate),
       partTimePlannedRate: String(s.partTimePlannedRate * 100),
       partTimeUnexpectedRate: String(s.partTimeUnexpectedRate * 100),
       consecutiveDaysThreshold: String(s.consecutiveDaysThreshold),
@@ -40,7 +39,6 @@ export default function CommissionSettings() {
       await apiRequest("PUT", "/api/commission/settings", {
         guaranteedRate: Number(form.guaranteedRate) / 100,
         defaultBasicSalary: Number(form.defaultBasicSalary),
-        partTimeDayRate: Number(form.partTimeDayRate),
         partTimePlannedRate: Number(form.partTimePlannedRate) / 100,
         partTimeUnexpectedRate: Number(form.partTimeUnexpectedRate) / 100,
         consecutiveDaysThreshold: Number(form.consecutiveDaysThreshold),
@@ -79,8 +77,7 @@ export default function CommissionSettings() {
         <CardHeader className="pb-2"><CardTitle className="text-sm">Commission settings</CardTitle></CardHeader>
         <CardContent className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {field("guaranteedRate", "Guaranteed rate (%)")}
-          {field("defaultBasicSalary", "Default basic salary")}
-          {field("partTimeDayRate", "Part-timer day rate")}
+          {field("defaultBasicSalary", "Fallback basic salary (if none is set)")}
           {field("partTimePlannedRate", "Planned cover (%)")}
           {field("partTimeUnexpectedRate", "Unexpected cover (%)")}
           {field("consecutiveDaysThreshold", "Long leave from (days)")}

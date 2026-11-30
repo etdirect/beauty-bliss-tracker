@@ -24,7 +24,7 @@ import {
   monthEditDecision,
   payRouteDecision,
 } from "@shared/access";
-import { partTimerDayCost } from "@shared/commission";
+import { partTimerDayParts } from "@shared/commission";
 import { posIdsForCounter } from "@shared/scheme";
 import { previousMonths } from "@shared/hkTime";
 
@@ -32,6 +32,17 @@ async function actor(req: Request) {
   const id = req.session?.userId;
   if (!id) return undefined;
   return storage.getUser(id);
+}
+
+async function payMonthEditable(subject: string, month: string, actorRole: string) {
+  const assigns = await storage.getUserPosAssignments(subject);
+  const mine = new Set(assigns.map(a => a.posId));
+  const counters = (await activeCounters()).filter(c => c.members.some(m => m.posId && mine.has(m.posId)));
+  for (const counter of counters) {
+    const status = await commissionRepo().monthStatus(counter.id, month);
+    if (monthEditDecision(status, actorRole, "edit") !== "ok") return false;
+  }
+  return true;
 }
 
 function isTestAccount(user: { name?: string | null; username?: string | null }) {
@@ -577,19 +588,33 @@ export function registerCommissionRoutes(app: Express) {
         targetsPublished: calc.targets.length > 0,
       });
       const salesByDate = new Map(calc.result.days.map(day => [day.date, day.sales]));
-      const byPerson = new Map<string, { days: number; pay: number }>();
+      const rateByUser = new Map<string, number | null>();
+      for (const duty of calc.fig.duty) {
+        if (!duty.partTimeUserId || rateByUser.has(duty.partTimeUserId)) continue;
+        rateByUser.set(duty.partTimeUserId, await commissionRepo().hourlyRateFor(duty.partTimeUserId, month));
+      }
+      const byPerson = new Map<string, { days: number; hours: number; wage: number; commission: number; pay: number; gaps: string[] }>();
       for (const duty of calc.fig.duty) {
         if (duty.status === "WORKED" || !duty.substitutionType) continue;
         const key = duty.partTimeUserId || "unnamed";
-        const current = byPerson.get(key) ?? { days: 0, pay: 0 };
-        current.days += 1;
-        current.pay += partTimerDayCost(
+        const current = byPerson.get(key) ?? { days: 0, hours: 0, wage: 0, commission: 0, pay: 0, gaps: [] };
+        const hourly = duty.partTimeUserId ? rateByUser.get(duty.partTimeUserId) ?? null : null;
+        const parts = partTimerDayParts(
           salesByDate.get(duty.date) ?? 0,
           duty.substitutionType,
-          calc.settings.partTimeDayRate,
+          duty.coverHours,
+          hourly,
           calc.settings.partTimePlannedRate,
           calc.settings.partTimeUnexpectedRate,
         );
+        current.days += 1;
+        if (!parts.missingHours && duty.coverHours) current.hours += duty.coverHours;
+        current.wage += parts.wage;
+        current.commission += parts.commission;
+        current.pay += parts.pay;
+        const dayLabel = duty.date.slice(8);
+        if (parts.missingHours) current.gaps.push(`${dayLabel}: hours not set`);
+        if (parts.missingRate) current.gaps.push(`${dayLabel}: hourly rate not set`);
         byPerson.set(key, current);
       }
       for (const [personId, pay] of Array.from(byPerson.entries())) {
@@ -599,7 +624,11 @@ export function registerCommissionRoutes(app: Express) {
           baId: personId === "unnamed" ? null : personId,
           baName: personId === "unnamed" ? "No name chosen" : nameOf(personId),
           days: pay.days,
+          hours: pay.hours,
+          wage: pay.wage,
+          commission: pay.commission,
           pay: pay.pay,
+          gaps: pay.gaps,
         });
       }
     }
@@ -627,7 +656,9 @@ export function registerCommissionRoutes(app: Express) {
       restDays,
       achievementOverride: achievement,
     });
-    const salary = (await commissionRepo().salaryFor(user.id, month)) ?? view.calc.settings.defaultBasicSalary;
+    const personalSalary = await commissionRepo().salaryFor(user.id, month);
+    const salary = user.canViewHistory ? (personalSalary ?? view.calc.settings.defaultBasicSalary) : null;
+    const hourlyRate = user.canViewHistory ? null : await commissionRepo().hourlyRateFor(user.id, month);
     const brands = await storage.getBrands();
     res.json({
       counter: { id: counter.id, code: counter.code, name: counter.name, aeon: counter.code === "AEON", members: counter.members },
@@ -646,7 +677,8 @@ export function registerCommissionRoutes(app: Express) {
       E: view.counted.E,
       commission: view.counted.commission,
       salary,
-      income: salary + view.counted.commission,
+      hourlyRate,
+      income: (salary ?? 0) + view.counted.commission,
       next: view.next,
       salesSoFar: view.salesSoFar,
       defaultRestDays: view.calc.settings.defaultRestDays,
@@ -665,21 +697,51 @@ export function registerCommissionRoutes(app: Express) {
     });
   });
 
+  app.get("/api/pay/rates", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    if (!canSeePay(user.role)) return deny(res);
+    const month = String(req.query.month || "");
+    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Choose a month." });
+    const users = await storage.getUsers();
+    const people = [];
+    for (const person of users) {
+      if (person.role !== "ba" && person.role !== "part_time") continue;
+      people.push({
+        userId: person.id,
+        salary: await commissionRepo().salaryFor(person.id, month),
+        hourlyRate: await commissionRepo().hourlyRateFor(person.id, month),
+      });
+    }
+    res.json({ month, people });
+  });
+
+  app.put("/api/pay/hourly", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    const subject = String(req.body.userId || "");
+    if (payRouteDecision(user.role, user.id, subject) !== "ok") return deny(res);
+    const month = String(req.body.month || "");
+    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Choose a month." });
+    const amount = Number(req.body.hourlyRate);
+    if (!(amount >= 0) || Number.isNaN(amount)) return res.status(400).json({ error: "Enter an hourly rate" });
+    if (!(await payMonthEditable(subject, month, user.role))) return res.status(403).json({ error: "This month is locked" });
+    try {
+      await commissionRepo().setHourlyRate(subject, month, amount, user.id);
+      res.json({ ok: true });
+    } catch (err) { fail(res, err); }
+  });
+
   app.put("/api/pay/salary", async (req, res) => {
     const user = await actor(req);
     if (!user) return res.status(401).json({ error: "Not authenticated" });
     const subject = String(req.body.userId || "");
     if (payRouteDecision(user.role, user.id, subject) !== "ok") return deny(res);
     const month = String(req.body.month || "");
+    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Choose a month." });
     const amount = Number(req.body.basicSalary);
     if (!(amount >= 0) || Number.isNaN(amount)) return res.status(400).json({ error: "Enter a salary amount" });
-    const assigns = await storage.getUserPosAssignments(subject);
-    const mine = new Set(assigns.map(a => a.posId));
-    const counters = (await activeCounters()).filter(c => c.members.some(m => m.posId && mine.has(m.posId)));
-    for (const counter of counters) {
-      const status = await commissionRepo().monthStatus(counter.id, month);
-      if (monthEditDecision(status, user.role, "edit") !== "ok") return res.status(403).json({ error: "This month is locked" });
-    }
+    if (!(await payMonthEditable(subject, month, user.role))) return res.status(403).json({ error: "This month is locked" });
     try {
       await commissionRepo().setSalary(subject, month, amount, user.id);
       res.json({ ok: true });
