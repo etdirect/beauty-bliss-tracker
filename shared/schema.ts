@@ -31,6 +31,7 @@ export const brands = pgTable("brands", {
   name: text("name").notNull(),
   category: text("category").notNull(), // "Skincare" | "Haircare" | "Body Care" | "Others"
   isActive: boolean("is_active").notNull().default(true),
+  initials: text("initials").notNull().default(""), // Short code on a channel report, such as AT
 });
 
 export const insertBrandSchema = createInsertSchema(brands).omit({ id: true });

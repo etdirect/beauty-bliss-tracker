@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { randomUUID } from "crypto";
-import { channelKey, brandMatchesCode, type PosLike } from "@shared/scheme";
+import { canonicalBrandCode, channelKey, type PosLike } from "@shared/scheme";
 import { isPostgres, storage, PgStorage } from "./storage";
 
 export type Channel = "AEON" | "LOGON" | "SOGO";
@@ -47,36 +47,6 @@ export interface StoredUpload extends ParsedUpload {
   filename: string;
   uploadedAt: string;
 }
-
-const BRAND_ALIAS: Record<string, string> = {
-  AD: "AD",
-  ASD: "ASD",
-  AS: "ASD",
-  AT: "AT",
-  ATHE: "AT",
-  EM: "EM",
-  LA: "LA",
-  NE: "NE",
-  NO: "NOVE",
-  NOVE: "NOVE",
-  PH: "PH",
-  PE: "PE",
-  TA: "TA",
-  GD: "GD",
-  GD11: "GD",
-  GE: "GE",
-  RF: "RF",
-  SAM: "SAM",
-  BG: "BG",
-  BH: "BH",
-  BS: "BS",
-  CP: "CP",
-  KL: "KL",
-  BB: "BB",
-  XP: "XP",
-  EE: "EE",
-  A18: "A18",
-};
 
 export const BRAND_NAMES: Record<string, string> = {
   AD: "Adopt",
@@ -172,9 +142,7 @@ function col(header: unknown[], ...names: string[]): number {
 }
 
 export function brandCodeOf(value: unknown): string {
-  const raw = text(value).toUpperCase().replace(/\s+/g, "");
-  if (!raw || raw === "0") return "";
-  return BRAND_ALIAS[raw] ?? raw;
+  return canonicalBrandCode(text(value));
 }
 
 export function isMotherCode(brand: unknown, description: unknown): boolean {

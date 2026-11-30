@@ -50,6 +50,11 @@ export function canUseOfficeScreens(role: string | null | undefined): boolean {
   return role === "management" || role === "admin" || role === "sales_manager" || role === "brand_manager";
 }
 
+/** Settings screen. Management is excluded. Commission rates stay admin-only. */
+export function canOpenSettings(role: string | null | undefined): boolean {
+  return role === "admin" || role === "sales_manager" || role === "brand_manager";
+}
+
 export function canAssignRole(actorRole: string | null | undefined, newRole: string): boolean {
   if (!PRIVILEGED_ROLES.has(newRole)) return actorRole === "admin" || actorRole === "management";
   return actorRole === "admin";

@@ -20,6 +20,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Plus, Store, Tag, Grid3X3, Eye, EyeOff, Users, MapPin, KeyRound, Pencil, Check, X, Trash2, Layers, Trophy, Search } from "lucide-react";
 
+function plainError(message: string): string {
+  const start = message.indexOf("{");
+  if (start >= 0) {
+    try {
+      const body = JSON.parse(message.slice(start));
+      if (body?.error) return String(body.error);
+    } catch { /* keep the raw message */ }
+  }
+  return message.replace(/^\d+:\s*/, "");
+}
+
 interface SafeUser {
   id: string;
   username: string;
@@ -118,10 +129,12 @@ export default function SettingsPage() {
   // New counter/brand forms (legacy)
   const [newCounterName, setNewCounterName] = useState("");
   const [newBrandName, setNewBrandName] = useState("");
+  const [newBrandInitials, setNewBrandInitials] = useState("");
   const [newBrandCategory, setNewBrandCategory] = useState("Skincare");
   const [editingBrandId, setEditingBrandId] = useState<string | null>(null);
   const [editBrandName, setEditBrandName] = useState("");
   const [editBrandCategory, setEditBrandCategory] = useState("");
+  const [initialDraft, setInitialDraft] = useState<Record<string, string>>({});
 
   // Queries — staleTime: 30_000 to override global Infinity default
   const { data: posLocations = [] } = useQuery<PosLocation[]>({ queryKey: ["/api/pos-locations"], staleTime: 30_000 });
@@ -442,13 +455,15 @@ export default function SettingsPage() {
 
   const createBrandMutation = useMutation({
     mutationFn: async () => {
-      await apiRequest("POST", "/api/brands", { name: newBrandName, category: newBrandCategory, isActive: true });
+      await apiRequest("POST", "/api/brands", { name: newBrandName, category: newBrandCategory, initials: newBrandInitials, isActive: true });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/brands"] });
       setNewBrandName("");
+      setNewBrandInitials("");
       toast({ title: "Brand added" });
     },
+    onError: (err: Error) => toast({ title: "Could not add the brand", description: plainError(err.message), variant: "destructive" }),
   });
 
   const toggleBrandMutation = useMutation({
@@ -468,6 +483,21 @@ export default function SettingsPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/brands"] });
       setEditingBrandId(null);
     },
+  });
+
+  const saveInitialsMutation = useMutation({
+    mutationFn: async ({ id, initials }: { id: string; initials: string }) => {
+      await apiRequest("PATCH", `/api/brands/${id}`, { initials });
+    },
+    onSuccess: (_data, vars) => {
+      setInitialDraft(prev => {
+        const next = { ...prev };
+        delete next[vars.id];
+        return next;
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/brands"] });
+    },
+    onError: (err: Error) => toast({ title: "Could not save the initials", description: plainError(err.message), variant: "destructive" }),
   });
 
   // === Category mutations ===
@@ -1035,7 +1065,10 @@ export default function SettingsPage() {
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium">Add New Brand</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Initials are the short code on the channel report, such as AT for athé. The app uses that code to fill the brand’s actual sales. Codes that were already known are filled in. Leave the box empty when you do not know the code yet.
+              </p>
               <div className="flex items-end gap-2">
                 <Input
                   value={newBrandName}
@@ -1043,6 +1076,14 @@ export default function SettingsPage() {
                   placeholder="Brand name"
                   className="flex-1"
                   data-testid="input-new-brand"
+                />
+                <Input
+                  value={newBrandInitials}
+                  onChange={e => setNewBrandInitials(e.target.value.toUpperCase())}
+                  placeholder="Initials"
+                  className="w-28 uppercase"
+                  aria-label="Initials for the new brand"
+                  data-testid="input-new-brand-initials"
                 />
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-muted-foreground">Category</label>
@@ -1075,7 +1116,7 @@ export default function SettingsPage() {
             <CardContent>
               <div className="space-y-2">
                 {brands.map(brand => (
-                  <div key={brand.id} className="flex items-center justify-between py-2 border-b last:border-0">
+                  <div key={brand.id} className="flex items-center justify-between gap-2 py-2 border-b last:border-0">
                     {editingBrandId === brand.id ? (
                       /* Edit mode */
                       <>
@@ -1110,6 +1151,27 @@ export default function SettingsPage() {
                           {!brand.isActive && <Badge variant="secondary" className="text-xs">Inactive</Badge>}
                         </div>
                         <div className="flex items-center gap-1">
+                          <Input
+                            className="h-8 w-24 text-sm uppercase"
+                            placeholder="Initials"
+                            aria-label={`Initials for ${brand.name}`}
+                            value={initialDraft[brand.id] ?? brand.initials ?? ""}
+                            onChange={e => setInitialDraft(prev => ({ ...prev, [brand.id]: e.target.value.toUpperCase() }))}
+                            onBlur={() => {
+                              const typed = (initialDraft[brand.id] ?? brand.initials ?? "").trim();
+                              if (typed === (brand.initials || "")) {
+                                setInitialDraft(prev => {
+                                  const next = { ...prev };
+                                  delete next[brand.id];
+                                  return next;
+                                });
+                                return;
+                              }
+                              saveInitialsMutation.mutate({ id: brand.id, initials: typed });
+                            }}
+                            onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                            data-testid={`input-brand-initials-${brand.id}`}
+                          />
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
                             setEditingBrandId(brand.id);
                             setEditBrandName(brand.name);

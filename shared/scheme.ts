@@ -40,14 +40,119 @@ const BRAND_ALIASES: Record<string, string[]> = {
   NE: ["neutraderm"],
 };
 
+/** Short codes written in channel reports, folded to the code stored on the brand. */
+const REPORT_CODE_ALIAS: Record<string, string> = {
+  AD: "AD",
+  ASD: "ASD",
+  AS: "ASD",
+  AT: "AT",
+  ATHE: "AT",
+  EM: "EM",
+  LA: "LA",
+  NE: "NE",
+  NO: "NOVE",
+  NOVE: "NOVE",
+  PH: "PH",
+  PE: "PE",
+  TA: "TA",
+  GD: "GD",
+  GD11: "GD",
+  GE: "GE",
+  RF: "RF",
+  SAM: "SAM",
+  BG: "BG",
+  BH: "BH",
+  BS: "BS",
+  CP: "CP",
+  KL: "KL",
+  BB: "BB",
+  XP: "XP",
+  EE: "EE",
+  A18: "A18",
+};
+
+/** Names already tied to a report code. Used once, to fill an empty Initials box. */
+const SEEDED_BRAND_INITIALS: Record<string, string> = {
+  addmino18: "A18",
+  adopt: "AD",
+  asdceuticals: "ASD",
+  athe: "AT",
+  beautybliss: "BB",
+  benestem: "BS",
+  bringgreen: "BG",
+  careplus: "CP",
+  elviselvin: "EE",
+  embryolisse: "EM",
+  gd11: "GD",
+  geske: "GE",
+  klorane: "KL",
+  lador: "LA",
+  neutraderm: "NE",
+  novexpert: "NOVE",
+  pestlo: "PE",
+  phyto: "PH",
+  renefurterer: "RF",
+  sampar: "SAM",
+  talika: "TA",
+  xposome: "XP",
+};
+
+/** Old report-code labels, used only when a brand has no initials yet. */
+const LEGACY_REPORT_NAMES: Record<string, string> = {
+  AD: "Adopt",
+  ASD: "ASDceuticals",
+  AT: "Athe",
+  EM: "Embryolisse",
+  LA: "Lador",
+  NE: "Neutraderm",
+  NOVE: "Novexpert",
+  PH: "Phyto",
+  PE: "Pestlo",
+  TA: "Talika",
+  GD: "GD11",
+  GE: "Geske",
+  RF: "Rene Furterer",
+  SAM: "SAMPAR",
+  BG: "BG",
+  BH: "BH",
+  BS: "BS",
+  CP: "CP",
+  KL: "Klorane",
+  BB: "Beauty Bliss",
+  XP: "Xposome",
+  EE: "elvis+elvin",
+  A18: "Addmino18",
+};
+
 export function normToken(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** The code a channel report uses for this brand, such as AT. Blank if it was never mapped. */
+export function seededBrandInitials(name: string): string {
+  return SEEDED_BRAND_INITIALS[normToken(name)] ?? "";
+}
+
+export function canonicalBrandCode(value: string): string {
+  const raw = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!raw || raw === "0") return "";
+  return REPORT_CODE_ALIAS[raw] ?? raw;
 }
 
 export function brandMatchesCode(brandName: string, code: string): boolean {
   const name = normToken(brandName);
   const aliases = BRAND_ALIASES[code] ?? [code.toLowerCase()];
   return aliases.some(alias => name === normToken(alias));
+}
+
+/** True when a channel-report code belongs to this brand. A saved initials value wins. */
+export function brandMatchesReportCode(brand: { name: string; initials?: string | null }, code: string): boolean {
+  const wanted = canonicalBrandCode(code);
+  if (!wanted) return false;
+  const initials = canonicalBrandCode(brand.initials || "");
+  if (initials) return initials === wanted;
+  const label = LEGACY_REPORT_NAMES[wanted] || wanted;
+  return brandMatchesCode(brand.name, wanted) || normToken(brand.name) === normToken(label);
 }
 
 export interface PosLike {

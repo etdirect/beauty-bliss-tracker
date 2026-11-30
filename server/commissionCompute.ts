@@ -19,9 +19,8 @@ import {
 } from "@shared/commission";
 import { daysInMonth, hkToday, monthEnd, monthStart, previousMonths } from "@shared/hkTime";
 import { resolveCounterShops } from "@shared/doorMix";
-import { brandMatchesCode, channelKey, posIdsForCounter } from "@shared/scheme";
+import { brandMatchesReportCode, channelKey, posIdsForCounter } from "@shared/scheme";
 import {
-  BRAND_NAMES,
   attachStaff,
   combineUploads,
   doorsInReport,
@@ -351,9 +350,8 @@ export async function projectionFor(opts: {
 
 const REPORT_CHANNELS: Channel[] = ["AEON", "LOGON", "SOGO"];
 
-function reportCodeMatchesBrand(code: string, brandName: string): boolean {
-  const wanted = (BRAND_NAMES[code] || code).toLowerCase();
-  return brandMatchesCode(brandName, code) || brandName.toLowerCase() === wanted;
+function reportCodeMatchesBrand(code: string, brand: { name: string; initials?: string | null }): boolean {
+  return brandMatchesReportCode(brand, code);
 }
 
 export async function brandDoorTargets(brandId: string, month: string, historyMonths: string[]) {
@@ -443,7 +441,7 @@ export async function brandDoorTargets(brandId: string, month: string, historyMo
       const uploads = await loadUploads(channel, oneMonth);
       const combined = combineUploads(channel, oneMonth, uploads);
       for (const row of combined.brandDoors) {
-        if (!reportCodeMatchesBrand(row.brandCode, brand.name)) continue;
+        if (!reportCodeMatchesBrand(row.brandCode, brand)) continue;
         const key = `${channel}|${siteKey(row.siteCode)}|${oneMonth}`;
         reportByDoorMonth.set(key, (reportByDoorMonth.get(key) ?? 0) + row.amount);
       }

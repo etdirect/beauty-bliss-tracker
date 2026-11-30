@@ -16,6 +16,7 @@ import {
   type PosDailyFigure, type InsertPosDailyFigure,
 } from "@shared/schema";
 import { allocateDeductions } from "@shared/deductionAllocation";
+import { canonicalBrandCode, seededBrandInitials } from "@shared/scheme";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import pg from "pg";
@@ -219,8 +220,10 @@ export class PgStorage implements IStorage {
         id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
         name TEXT NOT NULL,
         category TEXT NOT NULL,
-        is_active BOOLEAN NOT NULL DEFAULT true
+        is_active BOOLEAN NOT NULL DEFAULT true,
+        initials TEXT NOT NULL DEFAULT ''
       );
+      ALTER TABLE brands ADD COLUMN IF NOT EXISTS initials TEXT NOT NULL DEFAULT '';
       CREATE TABLE IF NOT EXISTS counter_brands (
         id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
         counter_id TEXT NOT NULL,
@@ -486,6 +489,7 @@ export class PgStorage implements IStorage {
       }
     }
     if (brandsAdded > 0) console.log(`[pg] Added ${brandsAdded} missing brands`);
+    await this.fillEmptyBrandInitials();
 
     // ── 2. Seed default users if users table is empty ──
     const { rows: existingUsers } = await this.q("SELECT id FROM users LIMIT 1");
@@ -570,7 +574,27 @@ export class PgStorage implements IStorage {
     return { id: r.id, name: r.name, isActive: r.is_active };
   }
   private mapBrand(r: any): Brand {
-    return { id: r.id, name: r.name, category: r.category, isActive: r.is_active };
+    return { id: r.id, name: r.name, category: r.category, isActive: r.is_active, initials: r.initials ?? "" };
+  }
+
+  private async fillEmptyBrandInitials(): Promise<void> {
+    const { rows } = await this.q("SELECT id, name, initials FROM brands");
+    if (rows.some((row: any) => String(row.initials || "").trim())) return;
+    let filled = 0;
+    for (const row of rows) {
+      const code = seededBrandInitials(row.name);
+      if (!code) continue;
+      await this.q("UPDATE brands SET initials=$1 WHERE id=$2 AND initials=''", [code, row.id]);
+      filled++;
+    }
+    if (filled > 0) console.log(`[pg] Filled initials for ${filled} brands`);
+  }
+
+  private async assertInitialsFree(initials: string, exceptId?: string): Promise<void> {
+    if (!initials) return;
+    const { rows } = await this.q("SELECT id, name, initials FROM brands");
+    const clash = rows.find((row: any) => row.id !== exceptId && canonicalBrandCode(row.initials || "") === initials);
+    if (clash) throw new Error(`${initials} is already used by ${clash.name}.`);
   }
   private mapCounterBrand(r: any): CounterBrand {
     return { id: r.id, counterId: r.counter_id, brandId: r.brand_id };
@@ -691,14 +715,22 @@ export class PgStorage implements IStorage {
   }
   async createBrand(data: InsertBrand): Promise<Brand> {
     const id = randomUUID();
-    await this.q("INSERT INTO brands (id, name, category, is_active) VALUES ($1,$2,$3,$4)", [id, data.name, data.category, data.isActive ?? true]);
-    return { id, name: data.name, category: data.category, isActive: data.isActive ?? true };
+    const initials = canonicalBrandCode(data.initials || seededBrandInitials(data.name));
+    await this.assertInitialsFree(initials);
+    await this.q("INSERT INTO brands (id, name, category, is_active, initials) VALUES ($1,$2,$3,$4,$5)", [id, data.name, data.category, data.isActive ?? true, initials]);
+    return { id, name: data.name, category: data.category, isActive: data.isActive ?? true, initials };
   }
   async updateBrand(id: string, data: Partial<InsertBrand>): Promise<Brand | undefined> {
     const sets: string[] = []; const vals: any[] = []; let i = 1;
     if (data.name !== undefined) { sets.push(`name=$${i++}`); vals.push(data.name); }
     if (data.category !== undefined) { sets.push(`category=$${i++}`); vals.push(data.category); }
     if (data.isActive !== undefined) { sets.push(`is_active=$${i++}`); vals.push(data.isActive); }
+    if (data.initials !== undefined) {
+      const initials = canonicalBrandCode(data.initials);
+      await this.assertInitialsFree(initials, id);
+      sets.push(`initials=$${i++}`);
+      vals.push(initials);
+    }
     if (sets.length === 0) return this.getBrand(id);
     vals.push(id);
     const { rows } = await this.q(`UPDATE brands SET ${sets.join(",")} WHERE id=$${i} RETURNING *`, vals);
@@ -1590,7 +1622,7 @@ export class MemStorage implements IStorage {
     for (const b of brandData) {
       const id = randomUUID();
       brandIds.push(id);
-      this.brands.set(id, { id, name: b.name, category: b.category, isActive: true });
+      this.brands.set(id, { id, name: b.name, category: b.category, isActive: true, initials: seededBrandInitials(b.name) });
     }
 
     // Legacy counter-brands (all brands at all counters)
@@ -1659,8 +1691,25 @@ export class MemStorage implements IStorage {
 
   async getBrands(): Promise<Brand[]> { return Array.from(this.brands.values()); }
   async getBrand(id: string): Promise<Brand | undefined> { return this.brands.get(id); }
-  async createBrand(data: InsertBrand): Promise<Brand> { const id = randomUUID(); const b: Brand = { id, name: data.name, category: data.category, isActive: data.isActive ?? true }; this.brands.set(id, b); return b; }
-  async updateBrand(id: string, data: Partial<InsertBrand>): Promise<Brand | undefined> { const b = this.brands.get(id); if (!b) return undefined; const u = { ...b, ...data }; this.brands.set(id, u); return u; }
+  async createBrand(data: InsertBrand): Promise<Brand> {
+    const id = randomUUID();
+    const initials = canonicalBrandCode(data.initials || seededBrandInitials(data.name));
+    const clash = Array.from(this.brands.values()).find(item => item.initials && canonicalBrandCode(item.initials) === initials);
+    if (initials && clash) throw new Error(`${initials} is already used by ${clash.name}.`);
+    const b: Brand = { id, name: data.name, category: data.category, isActive: data.isActive ?? true, initials };
+    this.brands.set(id, b);
+    return b;
+  }
+  async updateBrand(id: string, data: Partial<InsertBrand>): Promise<Brand | undefined> {
+    const b = this.brands.get(id);
+    if (!b) return undefined;
+    const next = { ...b, ...data };
+    if (data.initials !== undefined) next.initials = canonicalBrandCode(data.initials);
+    const clash = Array.from(this.brands.values()).find(item => item.id !== id && item.initials && canonicalBrandCode(item.initials) === next.initials);
+    if (next.initials && clash) throw new Error(`${next.initials} is already used by ${clash.name}.`);
+    this.brands.set(id, next);
+    return next;
+  }
 
   async getCounterBrands(): Promise<CounterBrand[]> { return Array.from(this.counterBrands.values()); }
   async getCounterBrandsByCounter(counterId: string): Promise<CounterBrand[]> { return Array.from(this.counterBrands.values()).filter(cb => cb.counterId === counterId); }

@@ -42,7 +42,7 @@ const navItems = [
   { path: "/dashboard/channel-sales", label: "Product dynamics", icon: Boxes, roles: ["management", "admin", "sales_manager", "brand_manager"] },
   { path: "/dashboard/targets", label: "Targets", icon: Target, roles: ["admin", "sales_manager", "brand_manager"] },
   { path: "/dashboard/pay", label: "Pay Overview", icon: Wallet, roles: ["admin", "sales_manager"] },
-  { path: "/dashboard/settings", label: "Settings", icon: Settings, roles: ["management", "admin"] },
+  { path: "/dashboard/settings", label: "Settings", icon: Settings, roles: ["admin", "sales_manager", "brand_manager"] },
 ];
 
 export default function Dashboard() {

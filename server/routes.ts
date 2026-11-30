@@ -6,9 +6,9 @@ import bcrypt from "bcryptjs";
 import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
 import { commissionRepo } from "./commissionRepo";
 import { monthDoorOwners } from "./commissionCompute";
-import { canUseOfficeScreens } from "@shared/access";
-import { brandMatchesCode } from "@shared/scheme";
-import { attachStaff, BRAND_NAMES, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
+import { canOpenSettings, canUseOfficeScreens } from "@shared/access";
+import { brandMatchesReportCode, canonicalBrandCode } from "@shared/scheme";
+import { attachStaff, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
 import multer from "multer";
 import * as XLSX from "xlsx";
 
@@ -54,6 +54,20 @@ async function requireManagement(req: Request, res: Response, next: NextFunction
   next();
 }
 
+async function requireSettings(req: Request, res: Response, next: NextFunction) {
+  if (!req.session || !req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
+  const user = await storage.getUser(req.session.userId);
+  if (user) req.session.role = user.role;
+  if (!canOpenSettings(req.session.role)) {
+    res.status(403).json({ error: "Settings access required" });
+    return;
+  }
+  next();
+}
+
 async function fillCommissionActuals(channel: Channel, month: string, userId: string, ignoreLock = false): Promise<number> {
   const uploads = await listUploads(channel, month);
   const combined = combineUploads(channel, month, uploads);
@@ -72,8 +86,7 @@ async function fillCommissionActuals(channel: Channel, month: string, userId: st
     const posId = door?.posId ?? null;
     const covered = !!posId && !!owners?.some(owner => owner.posIds.includes(posId));
     if (!door?.posId || !door.counterId || (!door.hasBa && !covered)) continue;
-    const wanted = (BRAND_NAMES[row.brandCode] || row.brandCode).toLowerCase();
-    const brand = brands.find(item => brandMatchesCode(item.name, row.brandCode) || item.name.toLowerCase() === wanted);
+    const brand = brands.find(item => brandMatchesReportCode(item, row.brandCode));
     if (!brand) continue;
     const list = byCounter.get(door.counterId) ?? [];
     const existing = list.find(item => item.brandId === brand.id && item.posId === door.posId);
@@ -350,7 +363,7 @@ export async function registerRoutes(
     res.json({ ok: true });
   });
 
-  app.post("/api/pos-locations", requireManagement, async (req, res) => {
+  app.post("/api/pos-locations", requireSettings, async (req, res) => {
     const { salesChannel, storeCode, storeName } = req.body;
     if (!salesChannel || !storeCode || !storeName) {
       return res.status(400).json({ error: "salesChannel, storeCode, storeName required" });
@@ -359,21 +372,21 @@ export async function registerRoutes(
     res.json(pos);
   });
 
-  app.patch("/api/pos-locations/:id", requireManagement, async (req, res) => {
+  app.patch("/api/pos-locations/:id", requireSettings, async (req, res) => {
     const pos = await storage.updatePosLocation(req.params.id as string, req.body);
     if (!pos) return res.status(404).json({ error: "Not found" });
     res.json(pos);
   });
 
   // === USERS ===
-  app.get("/api/users", requireManagement, async (_req, res) => {
+  app.get("/api/users", requireSettings, async (_req, res) => {
     const users = await storage.getUsers();
     // Don't send PINs to client
     const safe = users.map(u => ({ id: u.id, username: u.username, name: u.name, role: u.role, isActive: u.isActive, canViewHistory: u.canViewHistory }));
     res.json(safe);
   });
 
-  app.post("/api/users", requireManagement, async (req, res) => {
+  app.post("/api/users", requireSettings, async (req, res) => {
     try {
       const { username, pin, name, role } = req.body;
       if (!username || !pin || !name) {
@@ -392,7 +405,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/users/:id", requireManagement, async (req, res) => {
+  app.patch("/api/users/:id", requireSettings, async (req, res) => {
     try {
       const updates: any = { ...req.body };
       if (updates.pin) {
@@ -420,7 +433,7 @@ export async function registerRoutes(
     res.json(assignments);
   });
 
-  app.post("/api/user-pos-assignments", requireManagement, async (req, res) => {
+  app.post("/api/user-pos-assignments", requireSettings, async (req, res) => {
     const { userId, posId, enabled } = req.body;
     if (!userId || !posId || typeof enabled !== "boolean") {
       return res.status(400).json({ error: "userId, posId, enabled required" });
@@ -436,7 +449,7 @@ export async function registerRoutes(
     res.json(availability);
   });
 
-  app.post("/api/brand-pos-availability", requireManagement, async (req, res) => {
+  app.post("/api/brand-pos-availability", requireSettings, async (req, res) => {
     const { brandId, posId, enabled } = req.body;
     if (!brandId || !posId || typeof enabled !== "boolean") {
       return res.status(400).json({ error: "brandId, posId, enabled required" });
@@ -451,14 +464,14 @@ export async function registerRoutes(
     res.json(counters);
   });
 
-  app.post("/api/counters", requireManagement, async (req, res) => {
+  app.post("/api/counters", requireSettings, async (req, res) => {
     const parsed = insertCounterSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
     const counter = await storage.createCounter(parsed.data);
     res.json(counter);
   });
 
-  app.patch("/api/counters/:id", requireManagement, async (req, res) => {
+  app.patch("/api/counters/:id", requireSettings, async (req, res) => {
     const counter = await storage.updateCounter(req.params.id as string, req.body);
     if (!counter) return res.status(404).json({ error: "Not found" });
     res.json(counter);
@@ -471,20 +484,20 @@ export async function registerRoutes(
     res.json(categories);
   });
 
-  app.post("/api/categories", requireManagement, async (req, res) => {
+  app.post("/api/categories", requireSettings, async (req, res) => {
     const parsed = insertCategorySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
     const cat = await storage.createCategory(parsed.data);
     res.json(cat);
   });
 
-  app.patch("/api/categories/:id", requireManagement, async (req, res) => {
+  app.patch("/api/categories/:id", requireSettings, async (req, res) => {
     const cat = await storage.updateCategory(req.params.id as string, req.body);
     if (!cat) return res.status(404).json({ error: "Not found" });
     res.json(cat);
   });
 
-  app.delete("/api/categories/:id", requireManagement, async (req, res) => {
+  app.delete("/api/categories/:id", requireSettings, async (req, res) => {
     await storage.deleteCategory(req.params.id as string);
     res.json({ ok: true });
   });
@@ -495,17 +508,25 @@ export async function registerRoutes(
     res.json(brands);
   });
 
-  app.post("/api/brands", requireManagement, async (req, res) => {
+  app.post("/api/brands", requireSettings, async (req, res) => {
     const parsed = insertBrandSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
-    const brand = await storage.createBrand(parsed.data);
-    res.json(brand);
+    try {
+      const brand = await storage.createBrand(parsed.data);
+      res.json(brand);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || "Could not add the brand" });
+    }
   });
 
-  app.patch("/api/brands/:id", requireManagement, async (req, res) => {
-    const brand = await storage.updateBrand(req.params.id as string, req.body);
-    if (!brand) return res.status(404).json({ error: "Not found" });
-    res.json(brand);
+  app.patch("/api/brands/:id", requireSettings, async (req, res) => {
+    try {
+      const brand = await storage.updateBrand(req.params.id as string, req.body);
+      if (!brand) return res.status(404).json({ error: "Not found" });
+      res.json(brand);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || "Could not update the brand" });
+    }
   });
 
   // === COUNTER-BRAND ASSIGNMENTS (legacy, protected) ===
@@ -519,7 +540,7 @@ export async function registerRoutes(
     res.json(assignments);
   });
 
-  app.post("/api/counter-brands", requireManagement, async (req, res) => {
+  app.post("/api/counter-brands", requireSettings, async (req, res) => {
     const { counterId, brandId, enabled } = req.body;
     await storage.setCounterBrand(counterId, brandId, enabled);
     res.json({ success: true });
@@ -914,7 +935,7 @@ export async function registerRoutes(
       res.json(scheme);
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
-  app.post("/api/incentive-schemes", requireManagement, async (req, res) => {
+  app.post("/api/incentive-schemes", requireSettings, async (req, res) => {
     try {
       const data = req.body;
       if (!data.name || !data.month || !data.category || !data.metric) {
@@ -924,14 +945,14 @@ export async function registerRoutes(
       res.json(scheme);
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
-  app.patch("/api/incentive-schemes/:id", requireManagement, async (req, res) => {
+  app.patch("/api/incentive-schemes/:id", requireSettings, async (req, res) => {
     try {
       const scheme = await storage.updateIncentiveScheme(req.params.id, req.body);
       if (!scheme) return res.status(404).json({ error: "Not found" });
       res.json(scheme);
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
-  app.delete("/api/incentive-schemes/:id", requireManagement, async (req, res) => {
+  app.delete("/api/incentive-schemes/:id", requireSettings, async (req, res) => {
     try {
       await storage.deleteIncentiveScheme(req.params.id);
       res.json({ ok: true });
@@ -972,7 +993,7 @@ export async function registerRoutes(
   });
 
   // === SIMULATOR PRODUCT LOOKUP (proxy to Promo Pricing Simulator) ===
-  app.get("/api/simulator-products", requireManagement, async (req, res) => {
+  app.get("/api/simulator-products", requireSettings, async (req, res) => {
     try {
       const brand = req.query.brand as string | undefined;
       const simulatorUrl = process.env.SIMULATOR_URL || "https://promo-pricing-simulator-v2-production.up.railway.app";
