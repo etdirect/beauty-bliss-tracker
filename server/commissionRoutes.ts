@@ -3,7 +3,6 @@ import { storage } from "./storage";
 import { MonthLockedError, commissionRepo } from "./commissionRepo";
 import {
   activeCounters,
-  baForCounter,
   brandDoorTargets,
   calculateCounter,
   shopsForCounterMonth,
@@ -546,21 +545,27 @@ export function registerCommissionRoutes(app: Express) {
     const month = String(req.query.month || "");
     const counters = await activeCounters();
     const users = await storage.getUsers();
-    const nameOf = (id: string | null) => users.find(person => person.id === id)?.name ?? "Part-timer";
+    const nameOf = (id: string | null) => users.find(person => person.id === id)?.name ?? "Unknown";
     const fullTime = [];
     const partTime = [];
     for (const counter of counters) {
       const calc = await calculateCounter(counter, month, false);
-      const bas = await baForCounter(counter);
-      const primary = bas[0];
-      const salary = primary ? (await commissionRepo().salaryFor(primary.id, month)) ?? calc.settings.defaultBasicSalary : null;
+      const duty = calc.fig.duty;
+      const regularCounts = new Map<string, number>();
+      for (const day of duty) {
+        if (!day.regularUserId) continue;
+        regularCounts.set(day.regularUserId, (regularCounts.get(day.regularUserId) ?? 0) + 1);
+      }
+      const scheduled = Array.from(regularCounts.entries()).sort((a, b) => b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0])));
+      const primaryId = scheduled[0]?.[0] ?? null;
+      const salary = primaryId ? (await commissionRepo().salaryFor(primaryId, month)) ?? calc.settings.defaultBasicSalary : null;
       const status = await commissionRepo().monthStatus(counter.id, month);
       fullTime.push({
         counterId: counter.id,
         code: counter.code,
         name: counter.name,
-        baName: bas.map(b => b.name).join(", ") || "No BA assigned",
-        baId: primary?.id ?? null,
+        baName: scheduled.map(([id]) => nameOf(id)).join(", ") || "No one scheduled",
+        baId: primaryId,
         basis: calc.result.basis,
         dutyIncomplete: calc.result.dutyIncomplete,
         countedSales: calc.result.countedSales,

@@ -44,6 +44,7 @@ export default function PayPage() {
       </div>
       <div>
         <h3 className="text-sm font-semibold mb-2">Full-time BA</h3>
+        <p className="text-xs text-muted-foreground mb-2">Names are the people scheduled on Duty Record for this month, not everyone ticked on the shop in Settings.</p>
         <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
             <thead className="bg-muted/50">
@@ -79,7 +80,7 @@ export default function PayPage() {
       </div>
       <div>
         <h3 className="text-sm font-semibold mb-2">Part-time BA</h3>
-        <p className="text-xs text-muted-foreground mb-2">Pay for a covered day is the day rate plus that day’s sales percentage. Each person is listed separately.</p>
+        <p className="text-xs text-muted-foreground mb-2">These are the people named on the rest days in Duty Record. Pay for a covered day is the day rate plus that day’s sales percentage.</p>
         <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
             <thead className="bg-muted/50">
