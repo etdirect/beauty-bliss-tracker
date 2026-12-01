@@ -94,11 +94,12 @@ export default function CommissionSettings() {
             <div key={c.id} className="border rounded-lg p-3 space-y-2">
               <div className="flex flex-wrap gap-2 items-center">
                 <span className="font-medium text-sm w-40">{c.name}</span>
-                <Input className="w-32" defaultValue={c.minTarget} onBlur={e => {
-                  if (Number(e.target.value) !== c.minTarget) {
-                    apiRequest("PATCH", `/api/commission/counters/${c.id}`, { minTarget: Number(e.target.value) }).then(() => refetch());
-                  }
-                }} />
+                <MinTargetInput
+                  value={Number(c.minTarget) || 0}
+                  onSave={amount => {
+                    apiRequest("PATCH", `/api/commission/counters/${c.id}`, { minTarget: amount }).then(() => refetch());
+                  }}
+                />
                 {(c.code === "FW" || c.code === "LP") && (
                   <StepToggle counterId={c.id} plans={data.steps ?? []} onDone={refetch} />
                 )}
@@ -149,6 +150,32 @@ export default function CommissionSettings() {
   );
 }
 
+function formatTarget(n: number): string {
+  return Math.round(n).toLocaleString("en-HK");
+}
+
+function MinTargetInput({ value, onSave }: { value: number; onSave: (amount: number) => void }) {
+  const [text, setText] = useState(formatTarget(value));
+  useEffect(() => { setText(formatTarget(value)); }, [value]);
+  return (
+    <Input
+      className="w-32 tabular-nums"
+      inputMode="numeric"
+      value={text}
+      onChange={e => setText(e.target.value)}
+      onBlur={() => {
+        const amount = Number(text.replace(/,/g, "").trim());
+        if (!Number.isFinite(amount) || amount < 0) {
+          setText(formatTarget(value));
+          return;
+        }
+        setText(formatTarget(amount));
+        if (amount !== value) onSave(amount);
+      }}
+    />
+  );
+}
+
 function StepToggle({ counterId, plans, onDone }: { counterId: string; plans: any[]; onDone: () => void }) {
   const plan = plans.find(p => p.counterId === counterId);
   const [start, setStart] = useState(plan?.startMonth || hkMonth());
@@ -168,27 +195,28 @@ function PriorityList({ counter, brands, onDone }: { counter: any; brands: any[]
   const ids = new Set((counter.members ?? []).map((m: any) => m.posId).filter(Boolean));
   const rows = avail.filter(a => ids.has(a.posId));
   const seen = new Set<string>();
+  const brandsOnShop = rows.flatMap(row => {
+    if (seen.has(row.brandId)) return [];
+    seen.add(row.brandId);
+    const brand = brands.find(b => b.id === row.brandId);
+    return [{ ...row, name: brand?.name ?? row.brandId }];
+  }).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
   return (
     <div className="flex flex-wrap gap-2">
-      {rows.map(row => {
-        if (seen.has(row.brandId)) return null;
-        seen.add(row.brandId);
-        const brand = brands.find(b => b.id === row.brandId);
-        return (
-          <label key={row.brandId} className="flex items-center gap-1 text-xs border rounded px-2 py-1">
-            <Checkbox checked={!!row.isPriority} onCheckedChange={checked => {
-              const jobs = rows.filter(r => r.brandId === row.brandId).map(r =>
-                apiRequest("PUT", "/api/commission/priority", { brandId: r.brandId, posId: r.posId, isPriority: !!checked }),
-              );
-              Promise.all(jobs).then(() => {
-                queryClient.invalidateQueries({ queryKey: ["/api/brand-pos-availability"] });
-                onDone();
-              });
-            }} />
-            {brand?.name ?? row.brandId}
-          </label>
-        );
-      })}
+      {brandsOnShop.map(row => (
+        <label key={row.brandId} className="flex items-center gap-1 text-xs border rounded px-2 py-1">
+          <Checkbox checked={!!row.isPriority} onCheckedChange={checked => {
+            const jobs = rows.filter(r => r.brandId === row.brandId).map(r =>
+              apiRequest("PUT", "/api/commission/priority", { brandId: r.brandId, posId: r.posId, isPriority: !!checked }),
+            );
+            Promise.all(jobs).then(() => {
+              queryClient.invalidateQueries({ queryKey: ["/api/brand-pos-availability"] });
+              onDone();
+            });
+          }} />
+          {row.name}
+        </label>
+      ))}
     </div>
   );
 }
