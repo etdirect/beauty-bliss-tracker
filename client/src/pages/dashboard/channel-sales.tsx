@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { channelKey } from "@shared/scheme";
+import { ControlCard, Field, OfficeHeader, OfficePage, Stat, StatGrid, touchControl } from "@/components/office/page-shell";
 
 type Channel = "AEON" | "LOGON" | "SOGO";
 
@@ -159,65 +160,52 @@ export default function ChannelSalesPage() {
   const totalAmount = brandRows.reduce((sum, row) => sum + row.amount, 0);
 
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
-      <div>
-        <h2 className="text-xl font-semibold">Product dynamics</h2>
-        <p className="text-sm text-muted-foreground">
-          Upload the channel reports on Monthly Actuals first. Come back here to see units and sales amount by channel, by door, and by product.
-        </p>
-      </div>
+    <OfficePage>
+      <OfficeHeader
+        title="Product dynamics"
+        description="Upload the channel reports on Monthly Actuals first. Come back here to see units and sales amount by channel, by door, and by product."
+      />
 
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">Month</span>
-          <Input type="month" value={month} onChange={event => { setMonth(event.target.value); setDoor("all"); setBrand("all"); }} className="w-40" />
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">Channel</span>
-          <Select value={channel} onValueChange={value => { setChannel(value as Channel); setDoor("all"); setBrand("all"); }}>
-            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="AEON">AEON</SelectItem>
-              <SelectItem value="LOGON">LOGON</SelectItem>
-              <SelectItem value="SOGO">SOGO</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
-      </div>
+      <ControlCard>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="Month">
+            <Input type="month" value={month} onChange={event => { setMonth(event.target.value); setDoor("all"); setBrand("all"); }} className={touchControl} />
+          </Field>
+          <Field label="Channel">
+            <Select value={channel} onValueChange={value => { setChannel(value as Channel); setDoor("all"); setBrand("all"); }}>
+              <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="AEON">AEON</SelectItem>
+                <SelectItem value="LOGON">LOGON</SelectItem>
+                <SelectItem value="SOGO">SOGO</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
+      </ControlCard>
 
-      {isError && <p className="text-sm text-destructive">The saved reports could not be loaded.</p>}
+      {isError && <p className="rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">The saved reports could not be loaded.</p>}
       {(data?.warnings ?? []).map(warning => (
-        <p key={warning} className="text-sm text-amber-700">{warning}</p>
+        <p key={warning} className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{warning}</p>
       ))}
 
       {(data?.motherDoors?.length ?? 0) > 0 && (
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
-              <tr>
-                <th className="text-left p-2">Door</th>
-                <th className="text-left p-2">Mother code</th>
-                <th className="text-right p-2">Sales report</th>
-                <th className="text-right p-2">Adjusted file</th>
-                <th className="text-right p-2">Difference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data!.motherDoors.map(row => {
-                const split = data!.splitDoors.find(item => siteKey(item.siteCode) === siteKey(row.siteCode));
-                const gap = split ? split.amount - row.amount : null;
-                return (
-                  <tr key={row.siteCode} className="border-t">
-                    <td className="p-2">{labelOf(row.siteCode)}</td>
-                    <td className="p-2">{row.label}</td>
-                    <td className="p-2 text-right tabular-nums">{money(row.amount)}</td>
-                    <td className="p-2 text-right tabular-nums">{split ? money(split.amount) : "Not uploaded"}</td>
-                    <td className="p-2 text-right tabular-nums">{gap == null ? "—" : money(gap)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="space-y-2">
+          {data!.motherDoors.map(row => {
+            const split = data!.splitDoors.find(item => siteKey(item.siteCode) === siteKey(row.siteCode));
+            const gap = split ? split.amount - row.amount : null;
+            return (
+              <article key={row.siteCode} className="rounded-xl border border-border/80 bg-card p-3 shadow-2xs">
+                <div className="font-semibold">{labelOf(row.siteCode)}</div>
+                <div className="text-xs text-muted-foreground">{row.label}</div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-sm">
+                  <div><div className="text-[11px] text-muted-foreground">Sales report</div><div className="tabular-nums font-medium">{money(row.amount)}</div></div>
+                  <div><div className="text-[11px] text-muted-foreground">Adjusted file</div><div className="tabular-nums font-medium">{split ? money(split.amount) : "Not uploaded"}</div></div>
+                  <div><div className="text-[11px] text-muted-foreground">Difference</div><div className="tabular-nums font-medium">{gap == null ? "—" : money(gap)}</div></div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -227,40 +215,76 @@ export default function ChannelSalesPage() {
 
       {(data?.brandDoors.length ?? 0) > 0 && (
         <>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">Door</span>
-              <Select value={door} onValueChange={setDoor}>
-                <SelectTrigger className="w-64"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All doors</SelectItem>
-                  {doors.map(item => <SelectItem key={item.key} value={item.key}>{item.name ? `${item.initials} ${item.name}` : item.initials}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </label>
-            <label className="space-y-1 text-sm">
-              <span className="text-muted-foreground">Brand</span>
-              <Select value={brand} onValueChange={setBrand}>
-                <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All brands</SelectItem>
-                  {brands.map(code => <SelectItem key={code} value={code}>{brandLabel(code)}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </label>
-            <label className="space-y-1 text-sm flex-1 min-w-[220px]">
-              <span className="text-muted-foreground">Search</span>
-              <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="Product name or product code" />
-            </label>
-          </div>
-          <p className="text-sm text-muted-foreground">{units(totalQty)} units on the brand grid · {money(totalAmount)}</p>
+          <ControlCard>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <Field label="Door">
+                <Select value={door} onValueChange={setDoor}>
+                  <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All doors</SelectItem>
+                    {doors.map(item => <SelectItem key={item.key} value={item.key}>{item.name ? `${item.initials} ${item.name}` : item.initials}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Brand">
+                <Select value={brand} onValueChange={setBrand}>
+                  <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All brands</SelectItem>
+                    {brands.map(code => <SelectItem key={code} value={code}>{brandLabel(code)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Search" className="sm:col-span-2 lg:col-span-1">
+                <Input value={search} onChange={event => setSearch(event.target.value)} placeholder="Product name or product code" className={touchControl} aria-label="Search products" />
+              </Field>
+            </div>
+          </ControlCard>
+          <StatGrid>
+            <Stat label="Units" value={units(totalQty)} hint="Brand grid" />
+            <Stat label="Sales amount" value={money(totalAmount)} />
+          </StatGrid>
           <Tabs defaultValue="brand">
-            <TabsList>
-              <TabsTrigger value="brand">By brand and door</TabsTrigger>
-              <TabsTrigger value="product">By product</TabsTrigger>
-            </TabsList>
-            <TabsContent value="brand" className="mt-4">
-              <div className="overflow-x-auto rounded-lg border">
+            <div className="overflow-x-auto">
+              <TabsList className="inline-flex h-auto w-max justify-start gap-1 rounded-xl bg-muted/60 p-1">
+                <TabsTrigger value="brand" className="min-h-10 shrink-0 rounded-lg px-3">By brand and door</TabsTrigger>
+                <TabsTrigger value="product" className="min-h-10 shrink-0 rounded-lg px-3">By product</TabsTrigger>
+              </TabsList>
+            </div>
+            <TabsContent value="brand" className="mt-4 space-y-2">
+              <div className="space-y-2 lg:hidden">
+                {brandRows.map(row => (
+                  <article key={row.code} className="rounded-xl border border-border/80 bg-card p-3 shadow-2xs">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="font-semibold">{brandLabel(row.code)}</h3>
+                      <div className="text-right text-sm tabular-nums">
+                        <div className="font-medium">{units(row.qty)}</div>
+                        <div className="text-xs text-muted-foreground">{money(row.amount)}</div>
+                      </div>
+                    </div>
+                    <div className="mt-2 divide-y">
+                      {doorsInTable.map(item => {
+                        const cell = row.cells.find(entry => siteKey(entry.siteCode) === item.key);
+                        return (
+                          <div key={item.key} className="flex items-center justify-between gap-3 py-2 text-sm">
+                            <div>
+                              <div className="font-medium">{item.initials}</div>
+                              <div className="text-xs text-muted-foreground">{item.name || item.siteCode}</div>
+                            </div>
+                            {cell ? (
+                              <div className="text-right tabular-nums">
+                                <div>{cell.qty ? units(cell.qty) : "—"}</div>
+                                <div className="text-xs text-muted-foreground">{money(cell.amount)}</div>
+                              </div>
+                            ) : <span className="text-muted-foreground">—</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="hidden lg:block overflow-x-auto rounded-xl border border-border/80">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/50">
                     <tr>
@@ -290,13 +314,28 @@ export default function ChannelSalesPage() {
                   </tbody>
                 </table>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">The amount is the figure for brand targets. Units on this grid are only from lines that name a product. The adjusted workbook adds the rest of the amount. Open By product to see units from both files.</p>
+              <p className="text-xs text-muted-foreground">The amount is the figure for brand targets. Units on this grid are only from lines that name a product. The adjusted workbook adds the rest of the amount. Open By product to see units from both files.</p>
             </TabsContent>
             <TabsContent value="product" className="mt-4">
               <p className="text-xs text-muted-foreground mb-2">
                 Product amounts from the adjusted workbook are before that invoice’s discount is shared across brands. The brand grid above is the figure to use for targets. {filteredLines.length} rows.
               </p>
-              <div className="overflow-x-auto rounded-lg border max-h-[32rem]">
+              <div className="space-y-2 md:hidden">
+                {filteredLines.slice(0, 400).map((line, index) => (
+                  <article key={`${line.siteCode}-${line.sku}-${line.name}-${index}`} className="rounded-xl border border-border/80 bg-card p-3 shadow-2xs">
+                    <div className="font-medium">{line.name || "—"}</div>
+                    <div className="text-xs text-muted-foreground">{labelOf(line.siteCode)} · {BRAND_NAMES[line.brandCode] ?? line.brandCode}</div>
+                    <div className="mt-2 flex items-end justify-between text-sm">
+                      <span className="font-mono text-xs">{line.sku || "—"}</span>
+                      <span className="text-right tabular-nums">
+                        <span className="font-medium">{units(line.qty)}</span>
+                        <span className="block text-xs text-muted-foreground">{money(line.amount)}</span>
+                      </span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto rounded-xl border border-border/80 max-h-[32rem]">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/50 sticky top-0">
                     <tr>
@@ -327,6 +366,6 @@ export default function ChannelSalesPage() {
           </Tabs>
         </>
       )}
-    </div>
+    </OfficePage>
   );
 }

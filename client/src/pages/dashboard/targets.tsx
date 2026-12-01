@@ -3,13 +3,12 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatHk, hkMonth, previousMonths } from "@shared/hkTime";
 import { median } from "@shared/commission";
+import { ControlCard, Field, OfficeHeader, OfficePage, Stat, StatGrid, StickyActions, touchControl } from "@/components/office/page-shell";
 
 function brandFinal(starting: number, allMultiplier: number, multiplier: string, amount: string) {
   if (amount.trim() !== "" && !Number.isNaN(Number(amount))) return Number(amount);
@@ -265,99 +264,153 @@ export default function TargetsPage() {
 
   const readyStores = typedStores();
 
-  return (
-    <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Target setting</h2>
-          <p className="text-sm text-muted-foreground">Tick a brand to make it a priority brand. A multiplier of 1.2 raises the final by 20%. If you type an amount, that amount is the final.</p>
-        </div>
-        <div>
-          <Label className="text-xs">Target month</Label>
-          <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-40" />
-        </div>
-        <Select
-          value={reportDoors.length ? doorKey : activeId}
-          onValueChange={value => {
-            if (!reportDoors.length) { setCounterId(value); return; }
-            setDoorKey(value);
-            const door = reportDoors.find((item: any) => `${item.channel}|${item.siteCode}` === value);
-            setCounterId(door?.counterId ?? "");
-          }}
-        >
-          <SelectTrigger className="w-80"><SelectValue placeholder="Store" /></SelectTrigger>
-          <SelectContent>
-            {reportDoors.length === 0 && counters.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-            {["LOGON", "SOGO", "AEON"].map(channel => {
-              const group = reportDoors.filter((door: any) => door.channel === channel);
-              if (group.length === 0) return null;
-              return (
-                <SelectGroup key={channel}>
-                  <SelectLabel>{channel}</SelectLabel>
-                  {group.map((door: any) => (
-                    <SelectItem key={`${door.channel}|${door.siteCode}`} value={`${door.channel}|${door.siteCode}`}>
-                      {`${door.initials} | ${door.siteCode} | ${door.name || door.initials}`}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              );
-            })}
-          </SelectContent>
-        </Select>
-        {reportDoors.length > 0 && doorKey && !reportDoors.find((door: any) => `${door.channel}|${door.siteCode}` === doorKey)?.counterId && (
-          <p className="text-xs text-muted-foreground w-full">This store is in the sales reports. Brand targets are set on the stores that belong to a commission counter.</p>
-        )}
-      </div>
-
-      <div className="flex flex-wrap gap-3 items-end">
-        <div>
-          <Label className="text-xs">How many months</Label>
-          <Select value={monthCount} onValueChange={setMonthCount}>
-            <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {["1", "3", "6", "12"].map(n => <SelectItem key={n} value={n}>{n}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label className="text-xs">Or from</Label>
-          <Input type="month" value={fromMonth} onChange={e => setFromMonth(e.target.value)} className="w-40" />
-        </div>
-        <div>
-          <Label className="text-xs">To</Label>
-          <Input type="month" value={toMonth} onChange={e => setToMonth(e.target.value)} className="w-40" />
-        </div>
-        <div>
-          <Label className="text-xs">All-brand multiplier</Label>
-          <Input className="w-28" value={allAdj} onChange={e => setAllAdj(e.target.value)} />
-        </div>
-      </div>
-
-      {data?.ref && (
-        <Card>
-          <CardContent className="p-4 grid sm:grid-cols-3 gap-3 text-sm">
-            <div><div className="text-muted-foreground">Counter median</div><div className="font-semibold">{formatHk(data.ref.counterMedian)}</div></div>
-            <div><div className="text-muted-foreground">Starting target</div><div className="font-semibold">{formatHk(data.starting)}</div></div>
-            <div>
-              <div className="text-muted-foreground">Final counter target</div>
-              <div className="font-semibold">{formatHk(liveCounter)}</div>
-              <div className="text-xs text-muted-foreground mt-1">
-                {data.lastMonthSales > 0
-                  ? `${Math.round((liveCounter / data.lastMonthSales) * 100)}% of ${data.lastMonth} ${data.lastMonthBasis === "actual" ? "actual" : "typed sales"} (${formatHk(data.lastMonthSales)})`
-                  : `No sales recorded for ${data.lastMonth ?? "last month"}`}
+  const brandCards = (list: any[], title: string) => (
+    <section className="space-y-2 lg:hidden">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      {list.length === 0 && <p className="text-sm text-muted-foreground">None</p>}
+      {list.map((row: any) => {
+        const figures = liveFinal(row);
+        const prev = data?.prev?.find?.((p: any) => p.brandId === row.brandId && p.status === "published");
+        return (
+          <article key={row.brandId} className="rounded-xl border border-border/80 bg-card p-3 space-y-3 shadow-2xs">
+            <label className="flex items-center gap-3 min-h-11">
+              <Checkbox
+                className="h-5 w-5"
+                checked={!!row.priority}
+                onCheckedChange={checked => setPriority.mutate({ brandId: row.brandId, isPriority: !!checked })}
+              />
+              <span className="font-semibold">{row.name}</span>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {row.months.map((n: number, i: number) => (
+                <div key={i} className={`rounded-lg px-2 py-1.5 text-sm ${monthClass(i)}`}>
+                  <div className="text-[11px] opacity-80">{data?.ref?.months?.[i]}</div>
+                  <div className="font-medium tabular-nums">{formatHk(n)}</div>
+                </div>
+              ))}
+              <div className="rounded-lg bg-muted/50 px-2 py-1.5 text-sm">
+                <div className="text-[11px] text-muted-foreground">Median</div>
+                <div className="font-medium tabular-nums">{formatHk(row.median)}</div>
+              </div>
+              <div className="rounded-lg bg-muted/50 px-2 py-1.5 text-sm">
+                <div className="text-[11px] text-muted-foreground">Starting</div>
+                <div className="font-medium tabular-nums">{formatHk(figures.starting)}</div>
               </div>
             </div>
-            {counter && liveCounter < counter.minTarget && <p className="sm:col-span-3 text-amber-700">This is below the minimum target. You can still save it.</p>}
-            {data.built?.poolNegative && <p className="sm:col-span-3 text-amber-700">The priority pool is negative, so this cannot be published yet.</p>}
-          </CardContent>
-        </Card>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Multiplier">
+                <Input className={`${touchControl} text-right tabular-nums`} value={brandAdj[row.brandId] ?? "1"} onChange={e => setBrandAdj(prevMap => ({ ...prevMap, [row.brandId]: e.target.value }))} />
+              </Field>
+              <Field label="Amount">
+                <Input className={`${touchControl} text-right tabular-nums`} inputMode="decimal" placeholder="Optional" value={amounts[row.brandId] ?? ""} onChange={e => setAmounts(prevMap => ({ ...prevMap, [row.brandId]: e.target.value }))} />
+              </Field>
+            </div>
+            <div className="flex items-baseline justify-between text-sm">
+              <span className="text-muted-foreground">Final</span>
+              <span className="font-semibold tabular-nums">{formatHk(figures.final)}</span>
+            </div>
+            <div className="flex items-baseline justify-between text-sm">
+              <span className="text-muted-foreground">Previous</span>
+              <span className="tabular-nums">{prev ? formatHk(prev.finalTarget) : "—"}</span>
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+
+  return (
+    <OfficePage>
+      <OfficeHeader
+        title="Target setting"
+        description="Tick a brand to make it a priority brand. A multiplier of 1.2 raises the final by 20%. If you type an amount, that amount is the final."
+      />
+      <ControlCard>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="Target month">
+            <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className={touchControl} />
+          </Field>
+          <Field label="Store">
+            <Select
+              value={reportDoors.length ? doorKey : activeId}
+              onValueChange={value => {
+                if (!reportDoors.length) { setCounterId(value); return; }
+                setDoorKey(value);
+                const door = reportDoors.find((item: any) => `${item.channel}|${item.siteCode}` === value);
+                setCounterId(door?.counterId ?? "");
+              }}
+            >
+              <SelectTrigger className={touchControl}><SelectValue placeholder="Store" /></SelectTrigger>
+              <SelectContent>
+                {reportDoors.length === 0 && counters.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                {["LOGON", "SOGO", "AEON"].map(channel => {
+                  const group = reportDoors.filter((door: any) => door.channel === channel);
+                  if (group.length === 0) return null;
+                  return (
+                    <SelectGroup key={channel}>
+                      <SelectLabel>{channel}</SelectLabel>
+                      {group.map((door: any) => (
+                        <SelectItem key={`${door.channel}|${door.siteCode}`} value={`${door.channel}|${door.siteCode}`}>
+                          {`${door.initials} | ${door.siteCode} | ${door.name || door.initials}`}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="How many months">
+            <Select value={monthCount} onValueChange={setMonthCount}>
+              <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {["1", "3", "6", "12"].map(n => <SelectItem key={n} value={n}>{n}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="All-brand multiplier">
+            <Input className={`${touchControl} tabular-nums`} inputMode="decimal" value={allAdj} onChange={e => setAllAdj(e.target.value)} />
+          </Field>
+          <Field label="Or from">
+            <Input type="month" value={fromMonth} onChange={e => setFromMonth(e.target.value)} className={touchControl} />
+          </Field>
+          <Field label="To">
+            <Input type="month" value={toMonth} onChange={e => setToMonth(e.target.value)} className={touchControl} />
+          </Field>
+        </div>
+        {reportDoors.length > 0 && doorKey && !reportDoors.find((door: any) => `${door.channel}|${door.siteCode}` === doorKey)?.counterId && (
+          <p className="mt-3 text-xs text-muted-foreground">This store is in the sales reports. Brand targets are set on the stores that belong to a commission counter.</p>
+        )}
+      </ControlCard>
+
+      {data?.ref && (
+        <>
+          <StatGrid>
+            <Stat label="Counter median" value={formatHk(data.ref.counterMedian)} />
+            <Stat label="Starting target" value={formatHk(data.starting)} />
+            <Stat label="Final counter target" value={formatHk(liveCounter)} warn={!!counter && liveCounter < counter.minTarget} />
+            <Stat
+              label="Versus last month"
+              value={data.lastMonthSales > 0 ? `${Math.round((liveCounter / data.lastMonthSales) * 100)}%` : "—"}
+              hint={data.lastMonthSales > 0
+                ? `${data.lastMonth} ${data.lastMonthBasis === "actual" ? "actual" : "typed sales"} (${formatHk(data.lastMonthSales)})`
+                : `No sales recorded for ${data.lastMonth ?? "last month"}`}
+            />
+          </StatGrid>
+          {counter && liveCounter < counter.minTarget && <p className="text-sm text-amber-700">This is below the minimum target. You can still save it.</p>}
+          {data.built?.poolNegative && <p className="text-sm text-amber-700">The priority pool is negative, so this cannot be published yet.</p>}
+        </>
       )}
 
-      <div className="flex flex-wrap items-center gap-4 text-sm">
+      <div className="flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
         <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-amber-100 dark:bg-amber-400/40" /> Actual sales from the channel report</span>
         <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-sky-100 dark:bg-sky-400/40" /> Sales the BA typed</span>
       </div>
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="space-y-4 lg:hidden">
+        {brandCards(priorityRows, "Priority brands")}
+        {brandCards(otherRows, "Non-priority brands")}
+      </div>
+      <div className="hidden lg:block overflow-x-auto rounded-xl border border-border/80">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
             <tr>
@@ -377,34 +430,75 @@ export default function TargetsPage() {
           </tbody>
         </table>
       </div>
-      <div className="flex gap-2">
-        <Button variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending}>Save draft</Button>
-        <Button onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative}>Publish</Button>
-      </div>
+      <StickyActions>
+        <Button className="h-11 sm:h-9" variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending}>Save draft</Button>
+        <Button className="h-11 sm:h-9" onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative}>Publish</Button>
+      </StickyActions>
 
-      <div className="space-y-3 pt-4 border-t">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <h3 className="text-lg font-semibold">One brand, every store</h3>
-            <p className="text-sm text-muted-foreground">Pick a brand to see its sales at each store. Type a monthly amount and save. A blank box leaves that store as it is. Other brands are not changed.</p>
-          </div>
-          <div>
-            <Label className="text-xs">Brand</Label>
-            <Select value={brandId || undefined} onValueChange={setBrandId}>
-              <SelectTrigger className="w-64"><SelectValue placeholder="Choose a brand" /></SelectTrigger>
-              <SelectContent>
-                {brands.filter((brand: any) => brand.isActive !== false).sort((a: any, b: any) => a.name.localeCompare(b.name)).map((brand: any) => (
-                  <SelectItem key={brand.id} value={brand.id}>{brand.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+      <div className="space-y-3 border-t pt-4">
+        <OfficeHeader
+          level={3}
+          title="One brand, every store"
+          description="Pick a brand to see its sales at each store. Type a monthly amount and save. A blank box leaves that store as it is. Other brands are not changed."
+        />
+        <Field label="Brand" className="max-w-md">
+          <Select value={brandId || undefined} onValueChange={setBrandId}>
+            <SelectTrigger className={touchControl}><SelectValue placeholder="Choose a brand" /></SelectTrigger>
+            <SelectContent>
+              {brands.filter((brand: any) => brand.isActive !== false).sort((a: any, b: any) => a.name.localeCompare(b.name)).map((brand: any) => (
+                <SelectItem key={brand.id} value={brand.id}>{brand.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
         {brandId && brandRows.some((row: any) => row.reason === "no-counter") && (
           <p className="text-xs text-muted-foreground">Stores without a commission counter show sales only. Their amount box stays off.</p>
         )}
         {brandId && (
-          <div className="overflow-x-auto rounded-lg border">
+          <div className="space-y-2 lg:hidden">
+            {brandRows.map((row: any) => {
+              const shares = row.counterId && brandRows.filter((item: any) => item.counterId === row.counterId).length > 1;
+              const amountLabel = row.reason === "locked" ? "Month locked" : row.reason === "not-on-door" ? "Brand is not on this store" : "Sales only";
+              return (
+                <article key={`${row.channel}|${row.siteCode}`} className="rounded-xl border border-border/80 bg-card p-3 space-y-3 shadow-2xs">
+                  <div>
+                    <div className="font-semibold">{row.channel} · {row.initials}</div>
+                    <div className="text-sm text-muted-foreground">{row.siteCode} · {row.name || row.initials}</div>
+                    {shares && <div className="text-xs text-muted-foreground">Shares one target with the other doors on this counter.</div>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {row.months.map((n: number, i: number) => (
+                      <div key={i} className={`rounded-lg px-2 py-1.5 text-sm ${row.monthSources?.[i] === "actual" ? "bg-amber-100 text-amber-950 dark:bg-amber-400/25 dark:text-amber-50" : "bg-sky-100 text-sky-950 dark:bg-sky-400/25 dark:text-sky-50"}`}>
+                        <div className="text-[11px] opacity-80">{byBrand?.months?.[i]}</div>
+                        <div className="font-medium tabular-nums">{formatHk(n)}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-between text-sm"><span className="text-muted-foreground">Median</span><span className="tabular-nums">{formatHk(row.median)}</span></div>
+                  <div className="flex justify-between text-sm"><span className="text-muted-foreground">Saved target</span><span className="tabular-nums">{row.savedTarget == null ? "—" : formatHk(row.savedTarget)}</span></div>
+                  <Field label="Amount">
+                    <Input
+                      className={`${touchControl} text-right tabular-nums`}
+                      inputMode="decimal"
+                      placeholder={row.canEdit ? "Optional" : amountLabel}
+                      disabled={!row.canEdit}
+                      value={row.counterId ? (doorAmounts[row.counterId] ?? "") : ""}
+                      onChange={e => {
+                        if (!row.counterId) return;
+                        setDoorAmounts(prev => ({ ...prev, [row.counterId]: e.target.value }));
+                      }}
+                    />
+                  </Field>
+                </article>
+              );
+            })}
+            {brandRows.length === 0 && !brandLoading && (
+              <p className="text-sm text-muted-foreground">This brand is not on any store in this period.</p>
+            )}
+          </div>
+        )}
+        {brandId && (
+          <div className="hidden lg:block overflow-x-auto rounded-xl border border-border/80">
             <table className="w-full text-sm">
               <thead className="bg-muted/50">
                 <tr>
@@ -479,9 +573,9 @@ export default function TargetsPage() {
           <p className="text-sm text-amber-700">Use a number that is zero or more.</p>
         )}
         {brandId && (
-          <Button onClick={() => saveBrand.mutate()} disabled={saveBrand.isPending || !readyStores || readyStores.length === 0}>Save this brand</Button>
+          <Button className="h-11 w-full sm:h-9 sm:w-auto" onClick={() => saveBrand.mutate()} disabled={saveBrand.isPending || !readyStores || readyStores.length === 0}>Save this brand</Button>
         )}
       </div>
-    </div>
+    </OfficePage>
   );
 }

@@ -78,14 +78,14 @@ function PersonPayBox({ userId, kind, canEdit }: { userId: string; kind: "salary
   });
   if (!canEdit) return null;
   return (
-    <div className="ml-6 flex flex-wrap items-end gap-2">
+    <div className="grid grid-cols-1 gap-2 sm:ml-6 sm:flex sm:flex-wrap sm:items-end">
       <div>
         <Label className="text-xs">{kind === "salary" ? "Basic salary" : "Hourly rate"}</Label>
-        <Input value={amount} onChange={e => setAmount(e.target.value)} className="w-28 h-8" inputMode="decimal" />
+        <Input value={amount} onChange={e => setAmount(e.target.value)} className="h-11 w-full sm:h-8 sm:w-28" inputMode="decimal" />
       </div>
       <div>
         <Label className="text-xs">Applies from</Label>
-        <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-36 h-8" />
+        <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="h-11 w-full sm:h-8 sm:w-36" />
       </div>
       <Button size="sm" className="h-8" onClick={() => save.mutate()} disabled={amount.trim() === "" || Number.isNaN(Number(amount)) || save.isPending}>Save</Button>
       <p className="text-xs text-muted-foreground pb-1">Months before this keep the previous amount.</p>
@@ -97,6 +97,7 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const { user: authUser } = useAuth();
   const isAdminUser = authUser?.role === "admin";
+  const [brandPosId, setBrandPosId] = useState("");
 
   // POS Location form
   const [newPosSalesChannel, setNewPosSalesChannel] = useState("");
@@ -557,35 +558,40 @@ export default function SettingsPage() {
   const activeBrands = brands.filter(b => b.isActive);
 
   return (
-    <div className="p-4 md:p-6 space-y-4 md:space-y-6">
-      <h2 className="text-xl font-semibold">Settings</h2>
+    <div className="p-3 sm:p-5 md:p-6 space-y-3.5 sm:space-y-5 max-w-7xl mx-auto">
+      <div className="space-y-1">
+        <h2 className="text-lg sm:text-xl font-semibold tracking-tight">Settings</h2>
+        <p className="text-sm text-muted-foreground">Shops, people, brands, and the rules used for pay. Swipe the tabs to reach every section.</p>
+      </div>
 
       <Tabs defaultValue="pos-locations">
-        <TabsList className="flex-wrap">
+        <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+        <TabsList className="inline-flex h-auto w-max min-w-full justify-start gap-1 rounded-xl bg-muted/60 p-1">
           {isAdminUser && (
-            <TabsTrigger value="commission" data-testid="tab-commission">
+            <TabsTrigger value="commission" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-commission">
               Commission
             </TabsTrigger>
           )}
-          <TabsTrigger value="pos-locations" data-testid="tab-pos-locations">
+          <TabsTrigger value="pos-locations" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-pos-locations">
             <MapPin className="w-4 h-4 mr-1.5" /> POS Locations
           </TabsTrigger>
-          <TabsTrigger value="users" data-testid="tab-users">
+          <TabsTrigger value="users" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-users">
             <Users className="w-4 h-4 mr-1.5" /> Users
           </TabsTrigger>
-          <TabsTrigger value="brand-pos" data-testid="tab-brand-pos">
+          <TabsTrigger value="brand-pos" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-brand-pos">
             <Grid3X3 className="w-4 h-4 mr-1.5" /> Brand-POS
           </TabsTrigger>
-          <TabsTrigger value="brands" data-testid="tab-brands">
+          <TabsTrigger value="brands" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-brands">
             <Tag className="w-4 h-4 mr-1.5" /> Brands
           </TabsTrigger>
-          <TabsTrigger value="categories" data-testid="tab-categories">
+          <TabsTrigger value="categories" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-categories">
             <Layers className="w-4 h-4 mr-1.5" /> Categories
           </TabsTrigger>
-          <TabsTrigger value="incentives" data-testid="tab-incentives">
+          <TabsTrigger value="incentives" className="min-h-10 shrink-0 rounded-lg px-3" data-testid="tab-incentives">
             <Trophy className="w-4 h-4 mr-1.5" /> Incentives
           </TabsTrigger>
         </TabsList>
+        </div>
 
         {/* POS Locations Tab */}
         {isAdminUser && (
@@ -599,38 +605,39 @@ export default function SettingsPage() {
               <CardTitle className="text-sm font-medium">Add New POS Location</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="flex gap-2 flex-wrap">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
                 <Input
+                  className="h-11 sm:h-9"
                   value={newPosSalesChannel}
                   onChange={e => setNewPosSalesChannel(e.target.value)}
                   placeholder="Sales Channel (e.g. LOGON)"
-                  className="w-40"
                   data-testid="input-pos-channel"
                 />
                 <Input
                   value={newPosStoreCode}
                   onChange={e => setNewPosStoreCode(e.target.value)}
                   placeholder="Initials (e.g. TS)"
-                  className="w-28"
+                  className="h-11 sm:h-9"
                   data-testid="input-pos-code"
                 />
                 <Input
                   value={(newPosSiteCode as any) || ""}
                   onChange={e => setNewPosSiteCode(e.target.value)}
                   placeholder="Site/Store Code"
-                  className="w-32"
+                  className="h-11 sm:h-9"
                   data-testid="input-pos-site-code"
                 />
                 <Input
                   value={newPosStoreName}
                   onChange={e => setNewPosStoreName(e.target.value)}
                   placeholder="Full name (e.g. LOG-ON TST Harbour City)"
-                  className="flex-1 min-w-[200px]"
+                  className="h-11 sm:h-9 lg:col-span-2"
                   data-testid="input-pos-name"
                 />
                 <Button
                   onClick={() => createPosMutation.mutate()}
                   disabled={!newPosSalesChannel.trim() || !newPosStoreCode.trim() || !newPosStoreName.trim() || createPosMutation.isPending}
+                  className="h-11 sm:h-9"
                   data-testid="button-add-pos"
                 >
                   <Plus className="w-4 h-4 mr-1" /> Add
@@ -663,14 +670,14 @@ export default function SettingsPage() {
                       <span className="text-xs text-muted-foreground ml-2">({items.length})</span>
                     </div>
                     {/* Column headers */}
-                    <div className="flex items-center px-4 py-1.5 gap-3 border-b bg-muted/20">
+                    <div className="hidden sm:flex items-center px-4 py-1.5 gap-3 border-b bg-muted/20">
                       <span className="text-[10px] font-semibold text-muted-foreground uppercase w-[50px] shrink-0">Initials</span>
                       <span className="text-[10px] font-semibold text-muted-foreground uppercase w-[80px] shrink-0">Site Code</span>
                       <span className="text-[10px] font-semibold text-muted-foreground uppercase flex-1">Full Name</span>
                     </div>
                     <div className="divide-y">
                       {items.map(pos => (
-                        <div key={pos.id} className="flex items-center px-4 py-2.5 gap-2">
+                        <div key={pos.id} className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:px-4">
                           {editingPosId === pos.id ? (
                             <>
                               <div className="flex items-center gap-2 flex-1">
@@ -734,19 +741,19 @@ export default function SettingsPage() {
               <CardTitle className="text-sm font-medium">Add New User</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="flex gap-2 flex-wrap">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
                 <Input
+                  className="h-11 sm:h-9"
                   value={newUserUsername}
                   onChange={e => setNewUserUsername(e.target.value)}
                   placeholder="Username"
-                  className="w-32"
                   data-testid="input-new-username"
                 />
                 <Input
                   value={newUserName}
                   onChange={e => setNewUserName(e.target.value)}
                   placeholder="Display name"
-                  className="w-40"
+                  className="h-11 sm:h-9"
                   data-testid="input-new-user-name"
                 />
                 <Input
@@ -754,11 +761,11 @@ export default function SettingsPage() {
                   value={newUserPin}
                   onChange={e => setNewUserPin(e.target.value)}
                   placeholder="PIN"
-                  className="w-24"
+                  className="h-11 sm:h-9"
                   data-testid="input-new-user-pin"
                 />
                 <Select value={newUserRole} onValueChange={setNewUserRole}>
-                  <SelectTrigger className="w-36" data-testid="select-new-user-role">
+                  <SelectTrigger className="h-11 sm:h-9" data-testid="select-new-user-role">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -773,6 +780,7 @@ export default function SettingsPage() {
                 <Button
                   onClick={() => createUserMutation.mutate()}
                   disabled={!newUserUsername.trim() || !newUserName.trim() || !newUserPin.trim() || createUserMutation.isPending}
+                  className="h-11 sm:h-9"
                   data-testid="button-add-user"
                 >
                   <Plus className="w-4 h-4 mr-1" /> Add
@@ -983,7 +991,40 @@ export default function SettingsPage() {
               <CardTitle className="text-sm font-medium">Brand-POS Availability</CardTitle>
               <p className="text-xs text-muted-foreground">Check which brands are available at each POS location</p>
             </CardHeader>
-            <CardContent className="overflow-x-auto">
+            <CardContent className="space-y-3">
+              <div className="space-y-3 md:hidden">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Shop</span>
+                  <Select value={brandPosId || activePos[0]?.id || ""} onValueChange={setBrandPosId}>
+                    <SelectTrigger className="h-11"><SelectValue placeholder="Choose a shop" /></SelectTrigger>
+                    <SelectContent>
+                      {activePos.map(pos => (
+                        <SelectItem key={pos.id} value={pos.id}>{pos.salesChannel} · {pos.storeCode} · {pos.storeName}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </label>
+                <div className="space-y-2">
+                  {activeBrands.map(brand => {
+                    const posId = brandPosId || activePos[0]?.id || "";
+                    return (
+                      <label key={brand.id} className="flex min-h-12 items-center gap-3 rounded-lg border px-3">
+                        <Checkbox
+                          className="h-5 w-5"
+                          checked={!!posId && isBrandPosAvailable(brand.id, posId)}
+                          disabled={!posId}
+                          onCheckedChange={(checked) => {
+                            if (!posId) return;
+                            toggleBrandPosMutation.mutate({ brandId: brand.id, posId, enabled: !!checked });
+                          }}
+                        />
+                        <span className="text-sm font-medium">{brand.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="hidden overflow-x-auto md:block">
               {(() => {
                 // Sort POS by channel then code, group by channel
                 const sorted = [...activePos].sort((a, b) => {
@@ -1056,6 +1097,7 @@ export default function SettingsPage() {
                   </table>
                 );
               })()}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1070,12 +1112,12 @@ export default function SettingsPage() {
               <p className="text-xs text-muted-foreground">
                 Each brand has three initials boxes. A channel report can use a different code for the same brand, so enter each one. Novexpert can be NV, NOV, and NOVE. Any one of the three fills that brand’s actual sales. Leave a box empty when you do not have another code.
               </p>
-              <div className="flex flex-wrap items-end gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Input
                   value={newBrandName}
                   onChange={e => setNewBrandName(e.target.value)}
                   placeholder="Brand name"
-                  className="flex-1"
+                  className="h-11 sm:h-9"
                   data-testid="input-new-brand"
                 />
                 {newBrandInitials.map((code, index) => (
@@ -1084,7 +1126,7 @@ export default function SettingsPage() {
                     value={code}
                     onChange={e => setNewBrandInitials(prev => prev.map((item, i) => i === index ? e.target.value.toUpperCase() : item))}
                     placeholder={`Code ${index + 1}`}
-                    className="w-24 uppercase"
+                    className="h-11 uppercase sm:h-9"
                     aria-label={`Initials ${index + 1} for the new brand`}
                     data-testid={`input-new-brand-initials-${index + 1}`}
                   />
@@ -1092,7 +1134,7 @@ export default function SettingsPage() {
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-muted-foreground">Category</label>
                   <Select value={newBrandCategory} onValueChange={setNewBrandCategory}>
-                    <SelectTrigger className="w-48" data-testid="select-brand-category">
+                    <SelectTrigger className="h-11 sm:h-9" data-testid="select-brand-category">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

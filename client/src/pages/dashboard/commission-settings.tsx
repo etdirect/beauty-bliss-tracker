@@ -67,7 +67,7 @@ export default function CommissionSettings() {
   const field = (key: string, label: string) => (
     <div>
       <Label className="text-xs">{label}</Label>
-      <Input value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })} />
+      <Input className="h-11 sm:h-9" inputMode="decimal" value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })} />
     </div>
   );
 
@@ -75,7 +75,7 @@ export default function CommissionSettings() {
     <div className="space-y-4">
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Commission settings</CardTitle></CardHeader>
-        <CardContent className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {field("guaranteedRate", "Guaranteed rate (%)")}
           {field("defaultBasicSalary", "Fallback basic salary (if none is set)")}
           {field("partTimePlannedRate", "Planned cover (%)")}
@@ -83,7 +83,7 @@ export default function CommissionSettings() {
           {field("consecutiveDaysThreshold", "Long leave from (days)")}
           {field("reconciliationGapThreshold", "Gap flag above (%)")}
           {field("defaultRestDays", "Estimated rest days")}
-          <div className="sm:col-span-2"><Button onClick={() => saveSettings.mutate()} disabled={saveSettings.isPending}>Save settings</Button></div>
+          <div className="sm:col-span-2"><Button className="h-11 w-full sm:h-9 sm:w-auto" onClick={() => saveSettings.mutate()} disabled={saveSettings.isPending}>Save settings</Button></div>
         </CardContent>
       </Card>
 
@@ -137,10 +137,10 @@ export default function CommissionSettings() {
         </CardHeader>
         <CardContent className="space-y-2">
           {tiers.filter(t => t.tierTable === table).map((t, i) => (
-            <div key={t.id ?? i} className="flex gap-2">
-              <Input value={t.lower} onChange={e => setTiers(prev => prev.map(x => x === t ? { ...x, lower: e.target.value } : x))} />
-              <Input value={t.upper ?? ""} placeholder="No upper limit" onChange={e => setTiers(prev => prev.map(x => x === t ? { ...x, upper: e.target.value } : x))} />
-              <Input value={t.rate} onChange={e => setTiers(prev => prev.map(x => x === t ? { ...x, rate: e.target.value } : x))} />
+            <div key={t.id ?? i} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <Input className="h-11 sm:h-9" aria-label="Lower" value={t.lower} onChange={e => setTiers(prev => prev.map(x => x === t ? { ...x, lower: e.target.value } : x))} />
+              <Input className="h-11 sm:h-9" aria-label="Upper" value={t.upper ?? ""} placeholder="No upper limit" onChange={e => setTiers(prev => prev.map(x => x === t ? { ...x, upper: e.target.value } : x))} />
+              <Input className="h-11 sm:h-9" aria-label="Rate" value={t.rate} onChange={e => setTiers(prev => prev.map(x => x === t ? { ...x, rate: e.target.value } : x))} />
             </div>
           ))}
           <Button variant="outline" onClick={() => saveTiers.mutate()} disabled={saveTiers.isPending}>Save {table === "L" ? "LOGON / AEON" : "SOGO"} tiers</Button>
@@ -159,7 +159,7 @@ function MinTargetInput({ value, onSave }: { value: number; onSave: (amount: num
   useEffect(() => { setText(formatTarget(value)); }, [value]);
   return (
     <Input
-      className="w-32 tabular-nums"
+      className="h-11 w-full tabular-nums sm:h-9 sm:w-32"
       inputMode="numeric"
       value={text}
       onChange={e => setText(e.target.value)}

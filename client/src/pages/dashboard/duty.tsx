@@ -3,12 +3,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hkMonth, monthDates } from "@shared/hkTime";
 import { counterLabel, matchPos, type PosLike } from "@shared/scheme";
+import { ControlCard, Field, OfficeHeader, OfficePage, StickyActions, touchControl } from "@/components/office/page-shell";
 
 const PREFILL_FROM = "2026-10";
 
@@ -22,10 +21,6 @@ const STATUSES = [
   ["UNPAID_LEAVE", "Unpaid leave"],
 ] as const;
 
-// Full-time BA = "Can view past sales data" is on. Part-time BA = that box is off.
-const FULL_TIME_TEXT = "text-teal-800 dark:text-teal-300";
-const PART_TIME_TEXT = "text-violet-800 dark:text-violet-300";
-
 type Day = {
   date: string;
   posId: string | null;
@@ -36,6 +31,127 @@ type Day = {
   coverHours: number | null;
   note: string | null;
 };
+
+// Full-time BA = "Can view past sales data" is on. Part-time BA = that box is off.
+const FULL_TIME_TEXT = "text-teal-800 dark:text-teal-300";
+const PART_TIME_TEXT = "text-violet-800 dark:text-violet-300";
+
+function weekdayLabel(date: string) {
+  return new Date(`${date}T00:00:00`).toLocaleDateString("en-HK", { weekday: "short" });
+}
+
+function DayCard({
+  day, elsewhere, otherLabel, here, multi, shopPosId, fallbackShopId,
+  stationedId, stationedName, bas, fullTimeBas, partTimeBas, partTimers, soleId, textClass, cardClass, onChange,
+}: {
+  day: Day;
+  elsewhere: boolean;
+  otherLabel: string;
+  here: boolean;
+  multi: boolean;
+  shopPosId: string | null;
+  fallbackShopId: string | null;
+  stationedId: string | null;
+  stationedName?: string;
+  bas: any[];
+  fullTimeBas: any[];
+  partTimeBas: any[];
+  partTimers: any[];
+  soleId: string | null;
+  textClass: string;
+  cardClass: string;
+  onChange: (date: string, patch: Partial<Day>) => void;
+}) {
+  return (
+    <div className={`rounded-xl border p-3 space-y-2 ${elsewhere ? "bg-muted/40" : cardClass}`}>
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="text-sm font-semibold">{weekdayLabel(day.date)} {day.date.slice(8)}</div>
+        <div className="text-[11px] text-muted-foreground">{day.date}</div>
+      </div>
+      {elsewhere ? (
+        <p className="text-sm text-muted-foreground">At {otherLabel}</p>
+      ) : (
+        <Select
+          value={multi ? ((here && day.posId) ? (day.status || "away") : "away") : (day.status || "WORKED")}
+          onValueChange={v => onChange(day.date, v === "away" ? {
+            status: "",
+            posId: null,
+            substitutionType: null,
+          } : {
+            status: v,
+            posId: multi ? shopPosId : (day.posId || fallbackShopId),
+            regularUserId: day.regularUserId || stationedId,
+            substitutionType: v === "WORKED" ? null : (day.substitutionType || "planned"),
+            coverHours: v === "WORKED" ? null : day.coverHours,
+          })}
+        >
+          <SelectTrigger className={touchControl} aria-label={`${weekdayLabel(day.date)} ${day.date.slice(8)} status`}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {multi && <SelectItem value="away">Not at this door</SelectItem>}
+            {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      )}
+      {!elsewhere && day.status && day.status !== "WORKED" && day.posId && (
+        <>
+          <Select value={day.substitutionType || "planned"} onValueChange={v => onChange(day.date, { substitutionType: v })}>
+            <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="planned">Planned cover</SelectItem>
+              <SelectItem value="unexpected">Unexpected</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={day.partTimeUserId || "none"} onValueChange={v => onChange(day.date, { partTimeUserId: v === "none" ? null : v })}>
+            <SelectTrigger className={touchControl}><SelectValue placeholder="Part-timer" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Part-timer</SelectItem>
+              {partTimers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {!soleId && (bas.length > 0 || stationedId) && (
+            <Select value={day.regularUserId || "none"} onValueChange={v => onChange(day.date, { regularUserId: v === "none" ? null : v })}>
+              <SelectTrigger className={`${touchControl} font-medium ${textClass}`}><SelectValue placeholder="BA" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Regular BA</SelectItem>
+                {fullTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={FULL_TIME_TEXT}>{p.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          <Select value={day.coverHours ? String(day.coverHours) : "none"} onValueChange={v => onChange(day.date, { coverHours: v === "none" ? null : Number(v) })}>
+            <SelectTrigger className={touchControl}><SelectValue placeholder="No. of hours" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No. of hours</SelectItem>
+              {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <SelectItem key={n} value={String(n)}>{n} {n === 1 ? "hr" : "hrs"}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </>
+      )}
+      {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (!day.status || day.status === "WORKED") && (
+        <Select value={day.regularUserId || "none"} onValueChange={v => onChange(day.date, { regularUserId: v === "none" ? null : v })}>
+          <SelectTrigger className={`${touchControl} font-medium ${textClass}`}><SelectValue placeholder="BA" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">Regular BA</SelectItem>
+            {stationedId && stationedName && !bas.some(p => p.id === stationedId) && (
+              <SelectItem value={stationedId} className={FULL_TIME_TEXT}>{stationedName}</SelectItem>
+            )}
+            {fullTimeBas.length > 0 && (
+              <SelectGroup>
+                <SelectLabel className={`pl-2 text-xs uppercase tracking-wide ${FULL_TIME_TEXT}`}>Full time</SelectLabel>
+                {fullTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={FULL_TIME_TEXT}>{p.name}</SelectItem>)}
+              </SelectGroup>
+            )}
+            {partTimeBas.length > 0 && (
+              <SelectGroup>
+                <SelectLabel className={`pl-2 text-xs uppercase tracking-wide ${PART_TIME_TEXT}`}>Part time</SelectLabel>
+                {partTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={PART_TIME_TEXT}>{p.name}</SelectItem>)}
+              </SelectGroup>
+            )}
+          </SelectContent>
+        </Select>
+      )}
+    </div>
+  );
+}
 
 export default function DutyPage() {
   const { toast } = useToast();
@@ -242,171 +358,118 @@ export default function DutyPage() {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Duty record</h2>
-          <p className="text-sm text-muted-foreground">From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. Until you save, commission uses the 6-rest-day estimate.</p>
-          {multi && (
-            <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. {data?.mixSet ? "Doors come from Store combination." : "These are her usual doors. Change a month on Store combination."}</p>
-          )}
+    <OfficePage>
+      <OfficeHeader
+        title="Duty record"
+        description="From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. Until you save, commission uses the 6-rest-day estimate."
+      >
+        {multi && (
+          <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. {data?.mixSet ? "Doors come from Store combination." : "These are her usual doors. Change a month on Store combination."}</p>
+        )}
+      </OfficeHeader>
+
+      <ControlCard>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="Month">
+            <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className={touchControl} />
+          </Field>
+          <Field label="Counter">
+            <Select
+              value={multi && selectedDoor ? `${activeId}::${selectedDoor.posId}` : activeId}
+              onValueChange={value => {
+                const [nextCounter, nextDoor] = value.split("::");
+                setCounterId(nextCounter);
+                if (nextDoor) setDoorId(nextDoor);
+              }}
+            >
+              <SelectTrigger className={touchControl}><SelectValue placeholder="Counter" /></SelectTrigger>
+              <SelectContent>
+                {counters.flatMap(c => {
+                  const doors = doorsFor(c);
+                  if (doors.length > 1) {
+                    return doors.map((shop: { posId: string; shopCode: string; storeName?: string }) => (
+                      <SelectItem key={`${c.id}::${shop.posId}`} value={`${c.id}::${shop.posId}`}>
+                        {counterLabel(c.channel, shopLabel(shop), c.name)}
+                      </SelectItem>
+                    ));
+                  }
+                  return [<SelectItem key={c.id} value={c.id}>{labelFor(c)}</SelectItem>];
+                })}
+              </SelectContent>
+            </Select>
+          </Field>
         </div>
-        <Input type="month" value={month} onChange={e => setMonth(e.target.value)} className="w-40" />
-        <Select
-          value={multi && selectedDoor ? `${activeId}::${selectedDoor.posId}` : activeId}
-          onValueChange={value => {
-            const [nextCounter, nextDoor] = value.split("::");
-            setCounterId(nextCounter);
-            if (nextDoor) setDoorId(nextDoor);
-          }}
-        >
-          <SelectTrigger className="w-72"><SelectValue placeholder="Counter" /></SelectTrigger>
-          <SelectContent>
-            {counters.flatMap(c => {
-              const doors = doorsFor(c);
-              if (doors.length > 1) {
-                return doors.map(shop => (
-                  <SelectItem key={`${c.id}::${shop.posId}`} value={`${c.id}::${shop.posId}`}>
-                    {counterLabel(c.channel, shopLabel(shop), c.name)}
-                  </SelectItem>
-                ));
-              }
-              return [<SelectItem key={c.id} value={c.id}>{labelFor(c)}</SelectItem>];
-            })}
-          </SelectContent>
-        </Select>
-        {stationedName && <span className={`text-sm font-medium ${FULL_TIME_TEXT}`}>Full-time BA: {stationedName}</span>}
-        {fillNote && <span className="text-sm text-amber-700">{fillNote}</span>}
-        {locked && <span className="text-sm text-amber-700">This month is locked</span>}
-        {unset > 0 && <span className="text-sm text-amber-700">{unset} days still need a shop</span>}
+        <div className="mt-3 flex flex-wrap gap-2 text-sm">
+          {stationedName && <span className={`font-medium ${FULL_TIME_TEXT}`}>Full-time BA: {stationedName}</span>}
+          {fillNote && <span className="text-amber-700">{fillNote}</span>}
+          {locked && <span className="text-amber-700">This month is locked</span>}
+          {unset > 0 && <span className="text-amber-700">{unset} days still need a shop</span>}
+        </div>
+      </ControlCard>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 dark:border-teal-800 dark:bg-teal-950/40">
+          <div className={`text-xs font-medium ${FULL_TIME_TEXT}`}>Full-time BA</div>
+          <div className="text-lg font-semibold tabular-nums">{fullTimeDays} {fullTimeDays === 1 ? "day" : "days"}</div>
+        </div>
+        <div className="rounded-xl border border-violet-200 bg-violet-50 p-3 dark:border-violet-800 dark:bg-violet-950/40">
+          <div className={`text-xs font-medium ${PART_TIME_TEXT}`}>Part-time BA</div>
+          <div className="text-lg font-semibold tabular-nums">{partTimeDays} {partTimeDays === 1 ? "day" : "days"}</div>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-4 text-xs">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-teal-600 dark:bg-teal-400" />
-          <span className={`font-medium ${FULL_TIME_TEXT}`}>Full-time BA</span>
-          <span className="text-muted-foreground">{fullTimeDays} {fullTimeDays === 1 ? "day" : "days"}</span>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-violet-600 dark:bg-violet-400" />
-          <span className={`font-medium ${PART_TIME_TEXT}`}>Part-time BA</span>
-          <span className="text-muted-foreground">{partTimeDays} {partTimeDays === 1 ? "day" : "days"}</span>
-        </span>
-      </div>
-
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Mark a range</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap gap-2 items-end">
-          <div><Label className="text-xs">From</Label><Input type="date" value={bulkFrom} onChange={e => setBulkFrom(e.target.value)} className="w-40" /></div>
-          <div><Label className="text-xs">To</Label><Input type="date" value={bulkTo} onChange={e => setBulkTo(e.target.value)} className="w-40" /></div>
-          <div>
-            <Label className="text-xs">Status</Label>
+      <ControlCard>
+        <div className="text-sm font-semibold mb-3">Mark a range</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <Field label="From"><Input type="date" value={bulkFrom} onChange={e => setBulkFrom(e.target.value)} className={touchControl} /></Field>
+          <Field label="To"><Input type="date" value={bulkTo} onChange={e => setBulkTo(e.target.value)} className={touchControl} /></Field>
+          <Field label="Status">
             <Select value={bulkStatus} onValueChange={setBulkStatus}>
-              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
               <SelectContent>
                 {multi && <SelectItem value="away">Not at this door</SelectItem>}
                 {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
               </SelectContent>
             </Select>
+          </Field>
+          <div className="flex items-end">
+            <Button type="button" variant="outline" className="h-11 w-full sm:h-9" onClick={applyBulk} disabled={locked}>Apply</Button>
           </div>
-          <Button type="button" variant="outline" onClick={applyBulk} disabled={locked}>Apply</Button>
-        </CardContent>
-      </Card>
+        </div>
+      </ControlCard>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
         {weeks.map(day => {
           const elsewhere = multi && !!day.posId && day.posId !== selectedDoor?.posId;
           const otherDoor = monthShops.find(shop => shop.posId === day.posId);
           const here = !multi || day.posId === selectedDoor?.posId;
           return (
-          <div key={day.date} className={`rounded-lg border p-2 space-y-1 ${elsewhere ? "bg-muted/40" : dayCardClass(here ? day.regularUserId : null)}`}>
-            <div className="text-xs font-medium">{day.date.slice(8)}</div>
-            {elsewhere ? (
-              <p className="text-xs text-muted-foreground">At {otherDoor ? shopLabel(otherDoor) : "the other door"}</p>
-            ) : (
-            <Select
-              value={multi ? ((here && day.posId) ? (day.status || "away") : "away") : (day.status || "WORKED")}
-              onValueChange={v => update(day.date, v === "away" ? {
-                status: "",
-                posId: null,
-                substitutionType: null,
-              } : {
-                status: v,
-                posId: multi ? (selectedDoor?.posId || null) : (day.posId || monthShops[0]?.posId || null),
-                regularUserId: day.regularUserId || stationedId,
-                substitutionType: v === "WORKED" ? null : (day.substitutionType || "planned"),
-                coverHours: v === "WORKED" ? null : day.coverHours,
-              })}
-            >
-              <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {multi && <SelectItem value="away">Not at this door</SelectItem>}
-                {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            )}
-            {!elsewhere && day.status && day.status !== "WORKED" && day.posId && (
-              <>
-                <Select value={day.substitutionType || "planned"} onValueChange={v => update(day.date, { substitutionType: v })}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="planned">Planned cover</SelectItem>
-                    <SelectItem value="unexpected">Unexpected</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Select value={day.partTimeUserId || "none"} onValueChange={v => update(day.date, { partTimeUserId: v === "none" ? null : v })}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Part-timer" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Part-timer</SelectItem>
-                    {partTimers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                {!soleFullTime(day.posId) && (bas.length > 0 || stationedId) && (
-                  <Select value={day.regularUserId || "none"} onValueChange={v => update(day.date, { regularUserId: v === "none" ? null : v })}>
-                    <SelectTrigger className={`h-8 text-xs font-medium ${baTextClass(day.regularUserId)}`}><SelectValue placeholder="BA" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Regular BA</SelectItem>
-                      {fullTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={FULL_TIME_TEXT}>{p.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                )}
-                <Select value={day.coverHours ? String(day.coverHours) : "none"} onValueChange={v => update(day.date, { coverHours: v === "none" ? null : Number(v) })}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="No. of hours" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No. of hours</SelectItem>
-                    {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <SelectItem key={n} value={String(n)}>{n} {n === 1 ? "hr" : "hrs"}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </>
-            )}
-            {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (!day.status || day.status === "WORKED") && (
-              <Select value={day.regularUserId || "none"} onValueChange={v => update(day.date, { regularUserId: v === "none" ? null : v })}>
-                <SelectTrigger className={`h-8 text-xs font-medium ${baTextClass(day.regularUserId)}`}><SelectValue placeholder="BA" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Regular BA</SelectItem>
-                  {stationedId && stationedName && !bas.some(p => p.id === stationedId) && (
-                    <SelectItem value={stationedId} className={FULL_TIME_TEXT}>{stationedName}</SelectItem>
-                  )}
-                  {fullTimeBas.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel className={`pl-2 text-xs uppercase tracking-wide ${FULL_TIME_TEXT}`}>Full time</SelectLabel>
-                      {fullTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={FULL_TIME_TEXT}>{p.name}</SelectItem>)}
-                    </SelectGroup>
-                  )}
-                  {partTimeBas.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel className={`pl-2 text-xs uppercase tracking-wide ${PART_TIME_TEXT}`}>Part time</SelectLabel>
-                      {partTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={PART_TIME_TEXT}>{p.name}</SelectItem>)}
-                    </SelectGroup>
-                  )}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
+            <DayCard
+              key={day.date}
+              day={day}
+              elsewhere={elsewhere}
+              otherLabel={otherDoor ? shopLabel(otherDoor) : "the other door"}
+              here={here}
+              multi={multi}
+              shopPosId={selectedDoor?.posId || null}
+              fallbackShopId={monthShops[0]?.posId || null}
+              stationedId={stationedId}
+              stationedName={stationedName}
+              bas={bas}
+              fullTimeBas={fullTimeBas}
+              partTimeBas={partTimeBas}
+              partTimers={partTimers}
+              soleId={soleFullTime(day.posId)}
+              textClass={baTextClass(day.regularUserId)}
+              cardClass={dayCardClass(here ? day.regularUserId : null)}
+              onChange={update}
+            />
           );
         })}
       </div>
-      <Button onClick={() => save.mutate()} disabled={locked || save.isPending}>Save duty record</Button>
-    </div>
+      <StickyActions>
+        <Button className="h-11 sm:h-9" onClick={() => save.mutate()} disabled={locked || save.isPending}>Save duty record</Button>
+      </StickyActions>
+    </OfficePage>
   );
 }

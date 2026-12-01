@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatHk, hkMonth } from "@shared/hkTime";
+import { ControlCard, Field, OfficeHeader, OfficePage, Stat, StatGrid, StickyActions, touchControl } from "@/components/office/page-shell";
 
 function formatActual(n: number): string {
   return n.toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -192,181 +193,196 @@ export default function ActualsPage() {
     return sum + (Number.isFinite(amount) ? amount : 0);
   }, 0);
 
+  const amountField = (row: any, shop: any) => (
+    <Input
+      className={`${touchControl} text-right tabular-nums`}
+      inputMode="decimal"
+      value={draft[`${row.brandId}|${shop.posId}`] ?? ""}
+      onChange={e => setDraft(prev => ({ ...prev, [`${row.brandId}|${shop.posId}`]: e.target.value }))}
+      onBlur={e => {
+        const typed = e.target.value.trim();
+        if (typed === "") return;
+        const amount = parseActual(typed);
+        if (!Number.isFinite(amount)) return;
+        setDraft(prev => ({ ...prev, [`${row.brandId}|${shop.posId}`]: formatActual(amount) }));
+      }}
+      disabled={!shop.posId || data?.status === "locked"}
+    />
+  );
+
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
-      <div>
-        <h2 className="text-xl font-semibold">Monthly actuals</h2>
-        <p className="text-sm text-muted-foreground">Brands shown are the ones ticked for that shop under Settings, Brand-POS.</p>
-      </div>
+    <OfficePage>
+      <OfficeHeader
+        title="Monthly actuals"
+        description="Brands shown are the ones ticked for that shop under Settings, Brand-POS."
+      />
       <Tabs defaultValue="enter">
-        <div className="flex flex-wrap items-end gap-3 mb-3">
-          <Input type="month" value={month} onChange={e => { setMonth(e.target.value); setDoorKey(""); }} className="w-40" />
-        </div>
-        <div className="overflow-x-auto rounded-lg border mb-4">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
-              <tr>
-                <th className="text-left p-2">Channel</th>
-                <th className="text-left p-2">File type</th>
-                <th className="text-left p-2">File the app read</th>
-                <th className="text-right p-2">Products</th>
-                <th className="text-right p-2">Amount read</th>
-                <th className="p-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {FILE_SLOTS.map(slot => {
-                const saved = uploadedFiles.find(file => file.channel === slot.channel && file.kind === slot.kind);
-                return (
-                  <tr key={`${slot.channel}-${slot.kind}`} className="border-t">
-                    <td className="p-2">{slot.channel}</td>
-                    <td className="p-2">{slot.label}</td>
-                    <td className="p-2">
-                      {saved ? (
-                        <>
-                          <div>{saved.filename}</div>
-                          <div className="text-xs text-muted-foreground">{new Date(saved.uploadedAt).toLocaleString("en-HK", { hour12: false })}</div>
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">Not uploaded</span>
-                      )}
-                    </td>
-                    <td className="p-2 text-right tabular-nums">{saved ? saved.productLines.toLocaleString("en-HK") : "—"}</td>
-                    <td className="p-2 text-right tabular-nums">{saved ? formatHk(saved.amountRead) : "—"}</td>
-                    <td className="p-2 text-right">
-                      {saved && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={removeReport.isPending}
-                          onClick={() => {
-                            const ok = window.confirm(`Remove ${saved.filename} from ${month}? The actual sales taken from it will be removed too.`);
-                            if (ok) removeReport.mutate({ channel: slot.channel, kind: slot.kind });
-                          }}
-                        >
-                          Remove
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <ControlCard className="mb-3">
+          <Field label="Month" className="max-w-xs">
+            <Input type="month" value={month} onChange={e => { setMonth(e.target.value); setDoorKey(""); }} className={touchControl} />
+          </Field>
+        </ControlCard>
+
+        <div className="grid gap-2 sm:grid-cols-2 mb-3">
+          {FILE_SLOTS.map(slot => {
+            const saved = uploadedFiles.find(file => file.channel === slot.channel && file.kind === slot.kind);
+            return (
+              <article key={`${slot.channel}-${slot.kind}`} className="rounded-xl border border-border/80 bg-card p-3 shadow-2xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{slot.channel}</div>
+                    <div className="text-sm font-medium">{slot.label}</div>
+                  </div>
+                  {saved && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 shrink-0"
+                      disabled={removeReport.isPending}
+                      onClick={() => {
+                        const ok = window.confirm(`Remove ${saved.filename} from ${month}? The actual sales taken from it will be removed too.`);
+                        if (ok) removeReport.mutate({ channel: slot.channel, kind: slot.kind });
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+                {saved ? (
+                  <div className="mt-2 text-sm">
+                    <div className="break-all">{saved.filename}</div>
+                    <div className="text-xs text-muted-foreground">{new Date(saved.uploadedAt).toLocaleString("en-HK", { hour12: false })}</div>
+                    <div className="mt-1 text-xs tabular-nums">{saved.productLines.toLocaleString("en-HK")} products · {formatHk(saved.amountRead)}</div>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">Not uploaded</p>
+                )}
+              </article>
+            );
+          })}
         </div>
         <p className="text-xs text-muted-foreground mb-3">This is the latest file the app successfully read for each slot in {month}. Uploading the same slot again replaces it.</p>
-        <TabsList className="flex-wrap h-auto">
-          <TabsTrigger value="enter">Enter by store</TabsTrigger>
-          {UPLOAD_CHANNELS.map(channel => (
-            <TabsTrigger key={channel} value={`upload-${channel}`}>Upload {channel}</TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="enter" className="space-y-4 mt-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <Select
-          value={doors.length ? doorKey : activeId}
-          onValueChange={value => {
-            if (!doors.length) { setCounterId(value); return; }
-            setDoorKey(value);
-            const door = doors.find(item => `${item.channel}|${item.siteCode}` === value);
-            setCounterId(door?.counterId ?? "");
-          }}
-        >
-          <SelectTrigger className="w-80"><SelectValue placeholder={doors.length ? "Door from the report" : "Counter"} /></SelectTrigger>
-          <SelectContent>
-            {doors.length === 0 && counters.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-            {doors.map(door => (
-              <SelectItem key={`${door.channel}|${door.siteCode}`} value={`${door.channel}|${door.siteCode}`}>
-                {door.channel} · {door.initials} {door.name} · {door.hasBa ? `BA: ${door.baNames.join(", ")}` : "No BA"}
-              </SelectItem>
+        <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+          <TabsList className="inline-flex h-auto w-max min-w-full justify-start gap-1 rounded-xl bg-muted/60 p-1">
+            <TabsTrigger value="enter" className="min-h-10 shrink-0 rounded-lg px-3">Enter by store</TabsTrigger>
+            {UPLOAD_CHANNELS.map(channel => (
+              <TabsTrigger key={channel} value={`upload-${channel}`} className="min-h-10 shrink-0 rounded-lg px-3">Upload {channel}</TabsTrigger>
             ))}
-          </SelectContent>
-        </Select>
-      </div>
-      {selectedDoor && !selectedDoor.hasBa && (
-        <p className="text-sm text-muted-foreground">No BA is stationed at this door, so it is not used for a brand target. Doors with a BA are marked in the list.</p>
-      )}
+          </TabsList>
+        </div>
+        <TabsContent value="enter" className="space-y-4 mt-4">
+          <Field label={doors.length ? "Door from the report" : "Counter"}>
+            <Select
+              value={doors.length ? doorKey : activeId}
+              onValueChange={value => {
+                if (!doors.length) { setCounterId(value); return; }
+                setDoorKey(value);
+                const door = doors.find(item => `${item.channel}|${item.siteCode}` === value);
+                setCounterId(door?.counterId ?? "");
+              }}
+            >
+              <SelectTrigger className={touchControl}><SelectValue placeholder={doors.length ? "Door from the report" : "Counter"} /></SelectTrigger>
+              <SelectContent>
+                {doors.length === 0 && counters.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                {doors.map(door => (
+                  <SelectItem key={`${door.channel}|${door.siteCode}`} value={`${door.channel}|${door.siteCode}`}>
+                    {door.channel} · {door.initials} {door.name} · {door.hasBa ? `BA: ${door.baNames.join(", ")}` : "No BA"}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          {selectedDoor && !selectedDoor.hasBa && (
+            <p className="text-sm text-muted-foreground">No BA is stationed at this door, so it is not used for a brand target. Doors with a BA are marked in the list.</p>
+          )}
 
-      {rec && (
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">Reconciliation</CardTitle></CardHeader>
-          <CardContent className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-sm">
-            <div><div className="text-muted-foreground">Typed sales</div><div className="font-semibold">{formatHk(rec.provisional)}</div></div>
-            <div><div className="text-muted-foreground">Channel total</div><div className="font-semibold">{rec.actual == null ? "Not entered" : formatHk(rec.actual)}</div></div>
-            <div><div className="text-muted-foreground">Gap</div><div className="font-semibold">{rec.gap == null ? "—" : `${formatHk(rec.gap)} (${gapPct})`}</div></div>
-            <div><div className="text-muted-foreground">POS till</div><div className="font-semibold">{formatHk(rec.posTill)}</div></div>
-            <div><div className="text-muted-foreground">Check</div><div className={rec.flagged ? "font-semibold text-amber-700" : "font-semibold"}>{rec.flagged ? "Gap is above the cutoff" : "Within the cutoff"}</div></div>
-          </CardContent>
-        </Card>
-      )}
+          {rec && (
+            <StatGrid>
+              <Stat label="Typed sales" value={formatHk(rec.provisional)} />
+              <Stat label="Channel total" value={rec.actual == null ? "Not entered" : formatHk(rec.actual)} />
+              <Stat label="Gap" value={rec.gap == null ? "—" : formatHk(rec.gap)} hint={gapPct ?? undefined} warn={!!rec.flagged} />
+              <Stat label="POS till" value={formatHk(rec.posTill)} hint={rec.flagged ? "Gap is above the cutoff" : "Within the cutoff"} warn={!!rec.flagged} />
+            </StatGrid>
+          )}
 
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/50">
-            <tr>
-              <th className="text-left p-2">Brand</th>
-              <th className="text-right p-2">Typed</th>
-              {(counter?.members ?? []).map((m: any) => <th key={m.shopCode} className="text-right p-2">Actual {m.shopCode}</th>)}
-            </tr>
-          </thead>
-          <tbody>
+          <div className="space-y-2 md:hidden">
             {rows.map((row: any) => (
-              <tr key={row.brandId} className="border-t">
-                <td className="p-2">{row.name}</td>
-                <td className="p-2 text-right tabular-nums">{formatHk(row.provisional)}</td>
+              <article key={row.brandId} className="rounded-xl border border-border/80 bg-card p-3 space-y-3 shadow-2xs">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="font-semibold">{row.name}</h3>
+                  <div className="text-xs text-muted-foreground tabular-nums">Typed {formatHk(row.provisional)}</div>
+                </div>
                 {shops.map((m: any) => {
                   const shop = (row.byShop ?? []).find((s: any) => s.posId === m.posId);
                   return (
-                  <td key={m.shopCode} className="p-2 text-right">
-                    {shop?.available ? (
-                      <Input
-                        className="h-8 w-32 ml-auto text-right tabular-nums"
-                        inputMode="decimal"
-                        value={draft[`${row.brandId}|${shop.posId}`] ?? ""}
-                        onChange={e => setDraft(prev => ({ ...prev, [`${row.brandId}|${shop.posId}`]: e.target.value }))}
-                        onBlur={e => {
-                          const typed = e.target.value.trim();
-                          if (typed === "") return;
-                          const amount = parseActual(typed);
-                          if (!Number.isFinite(amount)) return;
-                          setDraft(prev => ({ ...prev, [`${row.brandId}|${shop.posId}`]: formatActual(amount) }));
-                        }}
-                        disabled={!shop.posId || data?.status === "locked"}
-                      />
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
+                    <Field key={m.shopCode} label={`Actual ${m.shopCode}`}>
+                      {shop?.available ? amountField(row, shop) : <span className="text-sm text-muted-foreground">—</span>}
+                    </Field>
                   );
                 })}
-              </tr>
+              </article>
             ))}
-          </tbody>
-          <tfoot>
-            <tr className="border-t bg-muted/40 font-semibold">
-              <td className="p-2">Total</td>
-              <td className="p-2 text-right tabular-nums">{formatHk(typedTotal)}</td>
-              {shops.map((m: any) => (
-                <td key={m.shopCode} className="p-2 text-right tabular-nums">{m.posId ? formatActual(shopTotal(m.posId)) : "—"}</td>
-              ))}
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-      <Button onClick={() => save.mutate()} disabled={data?.status === "locked" || save.isPending || rows.length === 0}>Save actuals</Button>
+            {rows.length > 0 && (
+              <div className="rounded-xl border bg-muted/40 p-3 text-sm">
+                <div className="font-semibold">Total typed {formatHk(typedTotal)}</div>
+                {shops.map((m: any) => (
+                  <div key={m.shopCode} className="tabular-nums">{m.shopCode}: {m.posId ? formatActual(shopTotal(m.posId)) : "—"}</div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto rounded-xl border border-border/80">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50">
+                <tr>
+                  <th className="text-left p-2">Brand</th>
+                  <th className="text-right p-2">Typed</th>
+                  {(counter?.members ?? []).map((m: any) => <th key={m.shopCode} className="text-right p-2">Actual {m.shopCode}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row: any) => (
+                  <tr key={row.brandId} className="border-t">
+                    <td className="p-2">{row.name}</td>
+                    <td className="p-2 text-right tabular-nums">{formatHk(row.provisional)}</td>
+                    {shops.map((m: any) => {
+                      const shop = (row.byShop ?? []).find((s: any) => s.posId === m.posId);
+                      return (
+                        <td key={m.shopCode} className="p-2 text-right">
+                          {shop?.available ? amountField(row, shop) : <span className="text-muted-foreground">—</span>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t bg-muted/40 font-semibold">
+                  <td className="p-2">Total</td>
+                  <td className="p-2 text-right tabular-nums">{formatHk(typedTotal)}</td>
+                  {shops.map((m: any) => (
+                    <td key={m.shopCode} className="p-2 text-right tabular-nums">{m.posId ? formatActual(shopTotal(m.posId)) : "—"}</td>
+                  ))}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <StickyActions>
+            <Button className="h-11 sm:h-9" onClick={() => save.mutate()} disabled={data?.status === "locked" || save.isPending || rows.length === 0}>Save actuals</Button>
+          </StickyActions>
         </TabsContent>
         {UPLOAD_CHANNELS.map(channel => (
           <TabsContent key={channel} value={`upload-${channel}`} className="mt-4 space-y-3">
             {UPLOADS[channel].map(guide => (
-              <Card key={guide.kind}>
-                <CardHeader className="pb-2"><CardTitle className="text-base">{guide.title}</CardTitle></CardHeader>
-                <CardContent className="space-y-3 text-sm text-muted-foreground">
+              <Card key={guide.kind} className="rounded-xl border border-border/80 shadow-2xs">
+                <CardHeader className="p-3 sm:p-4 pb-2"><CardTitle className="text-base">{guide.title}</CardTitle></CardHeader>
+                <CardContent className="p-3 sm:p-4 pt-0 space-y-3 text-sm text-muted-foreground">
                   <p>{guide.body}</p>
                   <Input
                     type="file"
                     accept=".xlsx,.xlsm,.xls"
-                    className="max-w-md"
+                    className={`${touchControl} file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-sm file:text-primary-foreground`}
                     disabled={uploadReport.isPending}
                     onChange={event => {
                       const file = event.target.files?.[0];
@@ -380,6 +396,6 @@ export default function ActualsPage() {
           </TabsContent>
         ))}
       </Tabs>
-    </div>
+    </OfficePage>
   );
 }
