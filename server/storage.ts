@@ -16,7 +16,7 @@ import {
   type PosDailyFigure, type InsertPosDailyFigure,
 } from "@shared/schema";
 import { allocateDeductions } from "@shared/deductionAllocation";
-import { canonicalBrandCode, seededBrandInitials } from "@shared/scheme";
+import { conflictingInitial, packBrandInitials, seededBrandInitials } from "@shared/scheme";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import pg from "pg";
@@ -593,8 +593,11 @@ export class PgStorage implements IStorage {
   private async assertInitialsFree(initials: string, exceptId?: string): Promise<void> {
     if (!initials) return;
     const { rows } = await this.q("SELECT id, name, initials FROM brands");
-    const clash = rows.find((row: any) => row.id !== exceptId && canonicalBrandCode(row.initials || "") === initials);
-    if (clash) throw new Error(`${initials} is already used by ${clash.name}.`);
+    for (const row of rows) {
+      if (row.id === exceptId) continue;
+      const clash = conflictingInitial(row.initials || "", initials);
+      if (clash) throw new Error(`${clash} is already used by ${row.name}.`);
+    }
   }
   private mapCounterBrand(r: any): CounterBrand {
     return { id: r.id, counterId: r.counter_id, brandId: r.brand_id };
@@ -715,7 +718,7 @@ export class PgStorage implements IStorage {
   }
   async createBrand(data: InsertBrand): Promise<Brand> {
     const id = randomUUID();
-    const initials = canonicalBrandCode(data.initials || seededBrandInitials(data.name));
+    const initials = packBrandInitials(String(data.initials ?? "").split(",")) || seededBrandInitials(data.name);
     await this.assertInitialsFree(initials);
     await this.q("INSERT INTO brands (id, name, category, is_active, initials) VALUES ($1,$2,$3,$4,$5)", [id, data.name, data.category, data.isActive ?? true, initials]);
     return { id, name: data.name, category: data.category, isActive: data.isActive ?? true, initials };
@@ -726,7 +729,7 @@ export class PgStorage implements IStorage {
     if (data.category !== undefined) { sets.push(`category=$${i++}`); vals.push(data.category); }
     if (data.isActive !== undefined) { sets.push(`is_active=$${i++}`); vals.push(data.isActive); }
     if (data.initials !== undefined) {
-      const initials = canonicalBrandCode(data.initials);
+      const initials = packBrandInitials(String(data.initials).split(","));
       await this.assertInitialsFree(initials, id);
       sets.push(`initials=$${i++}`);
       vals.push(initials);
@@ -1693,9 +1696,10 @@ export class MemStorage implements IStorage {
   async getBrand(id: string): Promise<Brand | undefined> { return this.brands.get(id); }
   async createBrand(data: InsertBrand): Promise<Brand> {
     const id = randomUUID();
-    const initials = canonicalBrandCode(data.initials || seededBrandInitials(data.name));
-    const clash = Array.from(this.brands.values()).find(item => item.initials && canonicalBrandCode(item.initials) === initials);
-    if (initials && clash) throw new Error(`${initials} is already used by ${clash.name}.`);
+    const initials = packBrandInitials(String(data.initials ?? "").split(",")) || seededBrandInitials(data.name);
+    const clash = Array.from(this.brands.values()).find(item => conflictingInitial(item.initials, initials));
+    const clashCode = clash ? conflictingInitial(clash.initials, initials) : null;
+    if (clash && clashCode) throw new Error(`${clashCode} is already used by ${clash.name}.`);
     const b: Brand = { id, name: data.name, category: data.category, isActive: data.isActive ?? true, initials };
     this.brands.set(id, b);
     return b;
@@ -1704,9 +1708,10 @@ export class MemStorage implements IStorage {
     const b = this.brands.get(id);
     if (!b) return undefined;
     const next = { ...b, ...data };
-    if (data.initials !== undefined) next.initials = canonicalBrandCode(data.initials);
-    const clash = Array.from(this.brands.values()).find(item => item.id !== id && item.initials && canonicalBrandCode(item.initials) === next.initials);
-    if (next.initials && clash) throw new Error(`${next.initials} is already used by ${clash.name}.`);
+    if (data.initials !== undefined) next.initials = packBrandInitials(String(data.initials).split(","));
+    const clash = Array.from(this.brands.values()).find(item => item.id !== id && conflictingInitial(item.initials, next.initials));
+    const clashCode = clash ? conflictingInitial(clash.initials, next.initials) : null;
+    if (clash && clashCode) throw new Error(`${clashCode} is already used by ${clash.name}.`);
     this.brands.set(id, next);
     return next;
   }

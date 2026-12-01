@@ -134,9 +134,46 @@ export function seededBrandInitials(name: string): string {
 }
 
 export function canonicalBrandCode(value: string): string {
-  const raw = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const raw = tidyBrandInitial(value);
   if (!raw || raw === "0") return "";
   return REPORT_CODE_ALIAS[raw] ?? raw;
+}
+
+/** Letters and digits only, so "nov" and "NOV" are the same code. */
+export function tidyBrandInitial(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** Up to three codes, kept in the order they were typed. Stored as NV,NOV,NOVE. */
+export function packBrandInitials(slots: string[]): string {
+  const codes: string[] = [];
+  for (const slot of slots) {
+    const code = tidyBrandInitial(slot);
+    if (!code || code === "0" || codes.includes(code)) continue;
+    codes.push(code);
+    if (codes.length === 3) break;
+  }
+  return codes.join(",");
+}
+
+export function brandInitialSlots(value: string | null | undefined): [string, string, string] {
+  const parts = String(value ?? "").split(",");
+  return [tidyBrandInitial(parts[0] ?? ""), tidyBrandInitial(parts[1] ?? ""), tidyBrandInitial(parts[2] ?? "")];
+}
+
+/** The code from another brand that clashes with this list, if any. */
+export function conflictingInitial(existing: string, incoming: string): string | null {
+  const taken = new Set<string>();
+  for (const code of brandInitialSlots(existing)) {
+    if (!code) continue;
+    taken.add(code);
+    taken.add(canonicalBrandCode(code));
+  }
+  for (const code of brandInitialSlots(incoming)) {
+    if (!code) continue;
+    if (taken.has(code) || taken.has(canonicalBrandCode(code))) return code;
+  }
+  return null;
 }
 
 export function brandMatchesCode(brandName: string, code: string): boolean {
@@ -145,12 +182,14 @@ export function brandMatchesCode(brandName: string, code: string): boolean {
   return aliases.some(alias => name === normToken(alias));
 }
 
-/** True when a channel-report code belongs to this brand. A saved initials value wins. */
+/** True when a channel-report code belongs to this brand. Any of the three saved initials wins. */
 export function brandMatchesReportCode(brand: { name: string; initials?: string | null }, code: string): boolean {
   const wanted = canonicalBrandCode(code);
   if (!wanted) return false;
-  const initials = canonicalBrandCode(brand.initials || "");
-  if (initials) return initials === wanted;
+  const saved = brandInitialSlots(brand.initials).filter(Boolean);
+  if (saved.length > 0) {
+    return saved.some(slot => slot === tidyBrandInitial(code) || canonicalBrandCode(slot) === wanted);
+  }
   const label = LEGACY_REPORT_NAMES[wanted] || wanted;
   return brandMatchesCode(brand.name, wanted) || normToken(brand.name) === normToken(label);
 }

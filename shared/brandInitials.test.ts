@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brandMatchesReportCode, canonicalBrandCode, seededBrandInitials } from "./scheme";
+import { brandInitialSlots, brandMatchesReportCode, canonicalBrandCode, packBrandInitials, seededBrandInitials } from "./scheme";
 
 describe("brand initials", () => {
   it("folds report spellings to one code", () => {
@@ -27,5 +27,17 @@ describe("brand initials", () => {
   it("still matches a known name when initials have not been saved", () => {
     expect(brandMatchesReportCode({ name: "Adopt", initials: "" }, "AD")).toBe(true);
     expect(brandMatchesReportCode({ name: "athé", initials: "" }, "AT")).toBe(true);
+  });
+
+  it("treats three initials as the same brand", () => {
+    const initials = packBrandInitials(["nv", "NOV", "NOVE"]);
+    expect(initials).toBe("NV,NOV,NOVE");
+    expect(brandInitialSlots(initials)).toEqual(["NV", "NOV", "NOVE"]);
+    const brand = { name: "Novexpert", initials };
+    expect(brandMatchesReportCode(brand, "NV")).toBe(true);
+    expect(brandMatchesReportCode(brand, "NOV")).toBe(true);
+    expect(brandMatchesReportCode(brand, "NOVE")).toBe(true);
+    expect(brandMatchesReportCode(brand, "NO")).toBe(true);
+    expect(brandMatchesReportCode(brand, "AD")).toBe(false);
   });
 });

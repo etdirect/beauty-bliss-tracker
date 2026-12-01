@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useAuth } from "@/App";
 import { canSeePay } from "@shared/access";
 import { hkMonth } from "@shared/hkTime";
+import { brandInitialSlots, packBrandInitials } from "@shared/scheme";
 import CommissionSettings from "./commission-settings";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -129,12 +130,12 @@ export default function SettingsPage() {
   // New counter/brand forms (legacy)
   const [newCounterName, setNewCounterName] = useState("");
   const [newBrandName, setNewBrandName] = useState("");
-  const [newBrandInitials, setNewBrandInitials] = useState("");
+  const [newBrandInitials, setNewBrandInitials] = useState(["", "", ""]);
   const [newBrandCategory, setNewBrandCategory] = useState("Skincare");
   const [editingBrandId, setEditingBrandId] = useState<string | null>(null);
   const [editBrandName, setEditBrandName] = useState("");
   const [editBrandCategory, setEditBrandCategory] = useState("");
-  const [initialDraft, setInitialDraft] = useState<Record<string, string>>({});
+  const [initialDraft, setInitialDraft] = useState<Record<string, string[]>>({});
 
   // Queries — staleTime: 30_000 to override global Infinity default
   const { data: posLocations = [] } = useQuery<PosLocation[]>({ queryKey: ["/api/pos-locations"], staleTime: 30_000 });
@@ -455,12 +456,12 @@ export default function SettingsPage() {
 
   const createBrandMutation = useMutation({
     mutationFn: async () => {
-      await apiRequest("POST", "/api/brands", { name: newBrandName, category: newBrandCategory, initials: newBrandInitials, isActive: true });
+      await apiRequest("POST", "/api/brands", { name: newBrandName, category: newBrandCategory, initials: packBrandInitials(newBrandInitials), isActive: true });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/brands"] });
       setNewBrandName("");
-      setNewBrandInitials("");
+      setNewBrandInitials(["", "", ""]);
       toast({ title: "Brand added" });
     },
     onError: (err: Error) => toast({ title: "Could not add the brand", description: plainError(err.message), variant: "destructive" }),
@@ -1067,9 +1068,9 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               <p className="text-xs text-muted-foreground">
-                Initials are the short code on the channel report, such as AT for athé. The app uses that code to fill the brand’s actual sales. Codes that were already known are filled in. Leave the box empty when you do not know the code yet.
+                Each brand has three initials boxes. A channel report can use a different code for the same brand, so enter each one. Novexpert can be NV, NOV, and NOVE. Any one of the three fills that brand’s actual sales. Leave a box empty when you do not have another code.
               </p>
-              <div className="flex items-end gap-2">
+              <div className="flex flex-wrap items-end gap-2">
                 <Input
                   value={newBrandName}
                   onChange={e => setNewBrandName(e.target.value)}
@@ -1077,14 +1078,17 @@ export default function SettingsPage() {
                   className="flex-1"
                   data-testid="input-new-brand"
                 />
-                <Input
-                  value={newBrandInitials}
-                  onChange={e => setNewBrandInitials(e.target.value.toUpperCase())}
-                  placeholder="Initials"
-                  className="w-28 uppercase"
-                  aria-label="Initials for the new brand"
-                  data-testid="input-new-brand-initials"
-                />
+                {newBrandInitials.map((code, index) => (
+                  <Input
+                    key={index}
+                    value={code}
+                    onChange={e => setNewBrandInitials(prev => prev.map((item, i) => i === index ? e.target.value.toUpperCase() : item))}
+                    placeholder={`Code ${index + 1}`}
+                    className="w-24 uppercase"
+                    aria-label={`Initials ${index + 1} for the new brand`}
+                    data-testid={`input-new-brand-initials-${index + 1}`}
+                  />
+                ))}
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-muted-foreground">Category</label>
                   <Select value={newBrandCategory} onValueChange={setNewBrandCategory}>
@@ -1150,28 +1154,36 @@ export default function SettingsPage() {
                           <Badge variant="secondary" className="text-xs">{brand.category}</Badge>
                           {!brand.isActive && <Badge variant="secondary" className="text-xs">Inactive</Badge>}
                         </div>
-                        <div className="flex items-center gap-1">
-                          <Input
-                            className="h-8 w-24 text-sm uppercase"
-                            placeholder="Initials"
-                            aria-label={`Initials for ${brand.name}`}
-                            value={initialDraft[brand.id] ?? brand.initials ?? ""}
-                            onChange={e => setInitialDraft(prev => ({ ...prev, [brand.id]: e.target.value.toUpperCase() }))}
-                            onBlur={() => {
-                              const typed = (initialDraft[brand.id] ?? brand.initials ?? "").trim();
-                              if (typed === (brand.initials || "")) {
-                                setInitialDraft(prev => {
-                                  const next = { ...prev };
-                                  delete next[brand.id];
-                                  return next;
-                                });
-                                return;
-                              }
-                              saveInitialsMutation.mutate({ id: brand.id, initials: typed });
-                            }}
-                            onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                            data-testid={`input-brand-initials-${brand.id}`}
-                          />
+                        <div className="flex flex-wrap items-center gap-1">
+                          {brandInitialSlots(brand.initials).map((saved, index) => (
+                            <Input
+                              key={index}
+                              className="h-8 w-20 text-sm uppercase"
+                              placeholder={`Code ${index + 1}`}
+                              aria-label={`Initials ${index + 1} for ${brand.name}`}
+                              value={(initialDraft[brand.id] ?? brandInitialSlots(brand.initials))[index] ?? saved}
+                              onChange={e => setInitialDraft(prev => {
+                                const current = prev[brand.id] ?? brandInitialSlots(brand.initials);
+                                const next = [...current];
+                                next[index] = e.target.value.toUpperCase();
+                                return { ...prev, [brand.id]: next };
+                              })}
+                              onBlur={() => {
+                                const typed = packBrandInitials(initialDraft[brand.id] ?? brandInitialSlots(brand.initials));
+                                if (typed === packBrandInitials(brandInitialSlots(brand.initials))) {
+                                  setInitialDraft(prev => {
+                                    const next = { ...prev };
+                                    delete next[brand.id];
+                                    return next;
+                                  });
+                                  return;
+                                }
+                                saveInitialsMutation.mutate({ id: brand.id, initials: typed });
+                              }}
+                              onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                              data-testid={`input-brand-initials-${brand.id}-${index + 1}`}
+                            />
+                          ))}
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
                             setEditingBrandId(brand.id);
                             setEditBrandName(brand.name);

@@ -7,7 +7,7 @@ import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
 import { commissionRepo } from "./commissionRepo";
 import { monthDoorOwners } from "./commissionCompute";
 import { canOpenSettings, canUseOfficeScreens } from "@shared/access";
-import { brandMatchesReportCode, canonicalBrandCode } from "@shared/scheme";
+import { brandMatchesReportCode } from "@shared/scheme";
 import { attachStaff, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
 import multer from "multer";
 import * as XLSX from "xlsx";
