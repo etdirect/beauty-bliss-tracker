@@ -9,6 +9,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatHk, hkMonth } from "@shared/hkTime";
 
+function formatActual(n: number): string {
+  return n.toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function parseActual(value: string): number {
+  const n = Number(value.replace(/,/g, "").trim());
+  return Number.isFinite(n) ? n : NaN;
+}
+
 const UPLOAD_CHANNELS = ["LOGON", "SOGO", "AEON"] as const;
 
 const FILE_SLOTS = [
@@ -104,7 +113,7 @@ export default function ActualsPage() {
     const next: Record<string, string> = {};
     for (const row of data?.rows ?? []) {
       for (const shop of row.byShop ?? []) {
-        if (shop.actual != null) next[`${row.brandId}|${shop.posId}`] = String(shop.actual);
+        if (shop.actual != null) next[`${row.brandId}|${shop.posId}`] = formatActual(Number(shop.actual));
       }
     }
     setDraft(next);
@@ -114,9 +123,11 @@ export default function ActualsPage() {
     mutationFn: async () => {
       const rows: { brandId: string; posId: string; actualAmount: number }[] = [];
       for (const [key, value] of Object.entries(draft)) {
-        if (value === "") continue;
+        if (value.trim() === "") continue;
+        const amount = parseActual(value);
+        if (!Number.isFinite(amount)) continue;
         const [brandId, posId] = key.split("|");
-        rows.push({ brandId, posId, actualAmount: Number(value) });
+        rows.push({ brandId, posId, actualAmount: amount });
       }
       await apiRequest("PUT", "/api/commission/actuals", { counterId: activeId, month, rows });
     },
@@ -177,7 +188,7 @@ export default function ActualsPage() {
     const shop = (row.byShop ?? []).find((s: any) => s.posId === posId);
     if (!shop?.available) return sum;
     const raw = draft[`${row.brandId}|${posId}`];
-    const amount = raw === undefined || raw === "" ? (shop.actual ?? 0) : Number(raw);
+    const amount = raw === undefined || raw.trim() === "" ? (shop.actual ?? 0) : parseActual(raw);
     return sum + (Number.isFinite(amount) ? amount : 0);
   }, 0);
 
@@ -310,10 +321,17 @@ export default function ActualsPage() {
                   <td key={m.shopCode} className="p-2 text-right">
                     {shop?.available ? (
                       <Input
-                        className="h-8 w-28 ml-auto text-right"
+                        className="h-8 w-32 ml-auto text-right tabular-nums"
                         inputMode="decimal"
                         value={draft[`${row.brandId}|${shop.posId}`] ?? ""}
                         onChange={e => setDraft(prev => ({ ...prev, [`${row.brandId}|${shop.posId}`]: e.target.value }))}
+                        onBlur={e => {
+                          const typed = e.target.value.trim();
+                          if (typed === "") return;
+                          const amount = parseActual(typed);
+                          if (!Number.isFinite(amount)) return;
+                          setDraft(prev => ({ ...prev, [`${row.brandId}|${shop.posId}`]: formatActual(amount) }));
+                        }}
                         disabled={!shop.posId || data?.status === "locked"}
                       />
                     ) : (
@@ -330,7 +348,7 @@ export default function ActualsPage() {
               <td className="p-2">Total</td>
               <td className="p-2 text-right tabular-nums">{formatHk(typedTotal)}</td>
               {shops.map((m: any) => (
-                <td key={m.shopCode} className="p-2 text-right tabular-nums">{m.posId ? formatHk(shopTotal(m.posId)) : "—"}</td>
+                <td key={m.shopCode} className="p-2 text-right tabular-nums">{m.posId ? formatActual(shopTotal(m.posId)) : "—"}</td>
               ))}
             </tr>
           </tfoot>
