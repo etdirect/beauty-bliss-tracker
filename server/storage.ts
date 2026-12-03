@@ -87,6 +87,7 @@ export interface IStorage {
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(data: InsertUser): Promise<User>;
   updateUser(id: string, data: Partial<InsertUser>): Promise<User | undefined>;
+  deleteUser(id: string): Promise<boolean>;
 
   // User-POS Assignments
   getUserPosAssignments(userId?: string): Promise<UserPosAssignment[]>;
@@ -1166,6 +1167,13 @@ export class PgStorage implements IStorage {
     const { rows } = await this.q(`UPDATE users SET ${sets.join(",")} WHERE id=$${i} RETURNING *`, vals);
     return rows[0] ? this.mapUser(rows[0]) : undefined;
   }
+  async deleteUser(id: string): Promise<boolean> {
+    const existing = await this.getUser(id);
+    if (!existing) return false;
+    await this.q("DELETE FROM user_pos_assignments WHERE user_id=$1", [id]);
+    await this.q("DELETE FROM users WHERE id=$1", [id]);
+    return true;
+  }
 
   // ── User-POS Assignments ──
   async getUserPosAssignments(userId?: string): Promise<UserPosAssignment[]> {
@@ -1905,6 +1913,14 @@ export class MemStorage implements IStorage {
     const u = { ...user, ...data };
     this.usersMap.set(id, u);
     return u;
+  }
+  async deleteUser(id: string): Promise<boolean> {
+    if (!this.usersMap.has(id)) return false;
+    this.usersMap.delete(id);
+    for (const [key, row] of Array.from(this.userPosAssignmentsMap.entries())) {
+      if (row.userId === id) this.userPosAssignmentsMap.delete(key);
+    }
+    return true;
   }
 
   // ── User-POS Assignments ──
