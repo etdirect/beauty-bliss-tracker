@@ -21,6 +21,38 @@ import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import pg from "pg";
 
+/** Fields that define an incentive. A second Create with the same values is the same scheme. */
+function incentiveIdentity(data: InsertIncentiveScheme) {
+  return {
+    name: data.name,
+    month: data.month,
+    category: data.category,
+    targetId: data.targetId ?? null,
+    targetName: data.targetName ?? null,
+    metric: data.metric,
+    threshold: data.threshold ?? 0,
+    rewardBasis: data.rewardBasis ?? "fixed",
+    rewardAmount: data.rewardAmount ?? 0,
+    rewardPerAmountUnit: data.rewardPerAmountUnit ?? null,
+    isActive: data.isActive ?? true,
+    posIds: data.posIds ?? null,
+    notes: data.notes ?? null,
+    rewardTiers: data.rewardTiers ?? null,
+    tierMode: data.tierMode ?? null,
+    storeThresholds: data.storeThresholds ?? null,
+    incentiveOffset: data.incentiveOffset ?? null,
+    comboBonus: data.comboBonus ?? null,
+    targetProducts: data.targetProducts ?? null,
+  };
+}
+
+function isSameIncentiveScheme(existing: IncentiveScheme, data: InsertIncentiveScheme): boolean {
+  const next = incentiveIdentity(data);
+  return (Object.keys(next) as (keyof typeof next)[]).every(
+    (key) => (existing[key] ?? null) === (next[key] ?? null),
+  );
+}
+
 export interface IStorage {
   init(): Promise<void>;
   // Counters (legacy)
@@ -1246,6 +1278,13 @@ export class PgStorage implements IStorage {
     return rows.map((r: any) => this.mapIncentiveScheme(r));
   }
   async createIncentiveScheme(data: InsertIncentiveScheme): Promise<IncentiveScheme> {
+    const { rows: dupes } = await this.q(
+      "SELECT * FROM incentive_schemes WHERE name = $1 AND month = $2",
+      [data.name, data.month],
+    );
+    const existing = dupes.map((r: any) => this.mapIncentiveScheme(r)).find((s: IncentiveScheme) => isSameIncentiveScheme(s, data));
+    if (existing) return existing;
+
     const id = randomUUID();
     await this.q(
       `INSERT INTO incentive_schemes (id, name, month, category, target_id, target_name, metric, threshold, reward_basis, reward_amount, reward_per_amount_unit, is_active, created_by, pos_ids, notes, reward_tiers, tier_mode, store_thresholds, incentive_offset, combo_bonus, target_products)
@@ -1958,19 +1997,17 @@ export class MemStorage implements IStorage {
     return Array.from(this.incentiveSchemesMap.values()).filter(s => s.month === month).sort((a, b) => a.name.localeCompare(b.name));
   }
   async createIncentiveScheme(data: InsertIncentiveScheme): Promise<IncentiveScheme> {
+    const existing = Array.from(this.incentiveSchemesMap.values()).find(s => isSameIncentiveScheme(s, data));
+    if (existing) return existing;
+
     const id = randomUUID();
+    const fields = incentiveIdentity(data);
     const scheme: IncentiveScheme = {
-      id, name: data.name, month: data.month, category: data.category,
-      targetId: data.targetId ?? null, targetName: data.targetName ?? null,
-      metric: data.metric, threshold: data.threshold,
-      rewardBasis: data.rewardBasis ?? "fixed", rewardAmount: data.rewardAmount,
-      rewardPerAmountUnit: data.rewardPerAmountUnit ?? null,
-      isActive: data.isActive ?? true, createdBy: data.createdBy ?? null, posIds: data.posIds ?? null, notes: data.notes ?? null,
-      rewardTiers: data.rewardTiers ?? null,
-      storeThresholds: data.storeThresholds ?? null,
-      incentiveOffset: data.incentiveOffset ?? null,
-      comboBonus: data.comboBonus ?? null,
-      targetProducts: data.targetProducts ?? null,
+      id,
+      ...fields,
+      threshold: fields.threshold,
+      rewardAmount: fields.rewardAmount,
+      createdBy: data.createdBy ?? null,
     };
     this.incentiveSchemesMap.set(id, scheme);
     return scheme;

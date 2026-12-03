@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useAuth } from "@/App";
 import { canSeePay, isPrivilegedRole } from "@shared/access";
 import { hkMonth } from "@shared/hkTime";
@@ -243,8 +243,12 @@ export default function SettingsPage() {
   const [incStoreThresholds, setIncStoreThresholds] = useState<StoreThreshold[]>([]);
   const [incOffset, setIncOffset] = useState<number | null>(null);
   const [incCombo, setIncCombo] = useState<ComboBonus | null>(null);
+  // Blocks a second Create while the first request is still going out.
+  // A plain click can fire twice before React disables the button.
+  const incentiveSaveLock = useRef(false);
 
   const openIncDialog = (s?: IncentiveScheme) => {
+    incentiveSaveLock.current = false;
     if (s) {
       setEditingIncentiveId(s.id);
       setIncForm({ name: s.name, month: s.month, category: s.category as IncentiveCategory, targetId: s.targetId ?? undefined, targetName: s.targetName ?? undefined, metric: s.metric, threshold: s.threshold, rewardBasis: s.rewardBasis as any, rewardAmount: s.rewardAmount, rewardPerAmountUnit: s.rewardPerAmountUnit ?? undefined, notes: s.notes ?? undefined });
@@ -299,12 +303,22 @@ export default function SettingsPage() {
       }
     },
     onSuccess: () => {
+      incentiveSaveLock.current = false;
       queryClient.invalidateQueries({ queryKey: ["/api/incentive-schemes"], refetchType: "active" });
       setIncentiveDialogOpen(false);
       toast({ title: editingIncentiveId ? "Incentive updated" : "Incentive created" });
     },
-    onError: (err: Error) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => {
+      incentiveSaveLock.current = false;
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
   });
+
+  const submitIncentive = () => {
+    if (incentiveSaveLock.current || saveIncentiveMutation.isPending) return;
+    incentiveSaveLock.current = true;
+    saveIncentiveMutation.mutate();
+  };
 
   const deleteIncentiveMutation = useMutation({
     mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/incentive-schemes/${id}`); },
@@ -1933,9 +1947,9 @@ export default function SettingsPage() {
                 })()}
               </div>
               <DialogFooter>
-                <Button variant="outline" onClick={() => setIncentiveDialogOpen(false)}>Cancel</Button>
-                <Button onClick={() => saveIncentiveMutation.mutate()} disabled={!incForm.name || !incForm.month || !incForm.category}>
-                  {editingIncentiveId ? "Save Changes" : "Create"}
+                <Button type="button" variant="outline" onClick={() => setIncentiveDialogOpen(false)}>Cancel</Button>
+                <Button type="button" onClick={submitIncentive} disabled={!incForm.name || !incForm.month || !incForm.category || saveIncentiveMutation.isPending}>
+                  {saveIncentiveMutation.isPending ? "Saving..." : editingIncentiveId ? "Save Changes" : "Create"}
                 </Button>
               </DialogFooter>
             </DialogContent>
