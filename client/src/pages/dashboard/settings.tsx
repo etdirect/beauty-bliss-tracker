@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useAuth } from "@/App";
-import { canSeePay } from "@shared/access";
+import { canSeePay, isPrivilegedRole } from "@shared/access";
 import { hkMonth } from "@shared/hkTime";
 import { brandInitialSlots, packBrandInitials } from "@shared/scheme";
 import CommissionSettings from "./commission-settings";
@@ -19,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Plus, Store, Tag, Grid3X3, Eye, EyeOff, Users, MapPin, KeyRound, Pencil, Check, X, Trash2, Layers, Trophy, Search } from "lucide-react";
 
 function plainError(message: string): string {
@@ -31,6 +32,15 @@ function plainError(message: string): string {
   }
   return message.replace(/^\d+:\s*/, "");
 }
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: "Admin",
+  sales_manager: "Sales Manager",
+  brand_manager: "Brand Manager",
+  management: "Management",
+  ba: "BA",
+  part_time: "Part Time",
+};
 
 interface SafeUser {
   id: string;
@@ -123,6 +133,7 @@ export default function SettingsPage() {
   const [resetPinValue, setResetPinValue] = useState("");
 
   // User edit state
+  const [userPendingDelete, setUserPendingDelete] = useState<SafeUser | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editUserName, setEditUserName] = useState("");
   const [editUserUsername, setEditUserUsername] = useState("");
@@ -385,6 +396,20 @@ export default function SettingsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
     },
+  });
+
+  const deleteUserMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/users/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/user-pos-assignments"] });
+      setUserPendingDelete(null);
+      setEditingUserId(null);
+      toast({ title: "User deleted" });
+    },
+    onError: (err: Error) => toast({ title: "Could not delete user", description: plainError(err.message), variant: "destructive" }),
   });
 
   const resetPinMutation = useMutation({
@@ -736,6 +761,29 @@ export default function SettingsPage() {
 
         {/* Users Tab */}
         <TabsContent value="users" className="space-y-4 mt-4">
+          <AlertDialog open={!!userPendingDelete} onOpenChange={(open) => { if (!open) setUserPendingDelete(null); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete this user?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {userPendingDelete ? `${userPendingDelete.name} (@${userPendingDelete.username}) will be removed and can no longer sign in. Past sales stay in the records.` : ""}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deleteUserMutation.isPending}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  disabled={deleteUserMutation.isPending}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (userPendingDelete) deleteUserMutation.mutate(userPendingDelete.id);
+                  }}
+                >
+                  Delete
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium">Add New User</CardTitle>
@@ -803,13 +851,19 @@ export default function SettingsPage() {
                   return a.name.localeCompare(b.name);
                 });
                 const beautyAdvisors = sorted.filter(u => u.role === "ba");
+                // Salary and hourly pay sit on these two groups. Only Admin and Sales Manager may see pay.
+                const advisorGroups = canSeePay(authUser?.role)
+                  ? [
+                      { label: "Full-time Beauty Advisors", items: beautyAdvisors.filter(u => u.canViewHistory), tone: "full" },
+                      { label: "Part-time Beauty Advisors", items: beautyAdvisors.filter(u => !u.canViewHistory), tone: "part" },
+                    ]
+                  : [];
                 const groups = [
                   { label: "Admin", items: sorted.filter(u => u.role === "admin"), tone: "" },
                   { label: "Sales Managers", items: sorted.filter(u => u.role === "sales_manager"), tone: "" },
                   { label: "Brand Managers", items: sorted.filter(u => u.role === "brand_manager"), tone: "" },
                   { label: "Management", items: sorted.filter(u => u.role === "management"), tone: "" },
-                  { label: "Full-time Beauty Advisors", items: beautyAdvisors.filter(u => u.canViewHistory), tone: "full" },
-                  { label: "Part-time Beauty Advisors", items: beautyAdvisors.filter(u => !u.canViewHistory), tone: "part" },
+                  ...advisorGroups,
                   { label: "Part Time", items: sorted.filter(u => u.role === "part_time"), tone: "" },
                 ].filter(g => g.items.length > 0);
                 // Sort POS once for all users
@@ -841,6 +895,9 @@ export default function SettingsPage() {
                           <Users className="w-4 h-4 text-muted-foreground" />
                           <Input className="w-[100px] sm:w-[140px] h-8 text-sm" value={editUserName} onChange={(e) => setEditUserName(e.target.value)} placeholder="Name" />
                           <Input className="w-[80px] sm:w-[120px] h-8 text-sm" value={editUserUsername} onChange={(e) => setEditUserUsername(e.target.value)} placeholder="Username" />
+                          {isPrivilegedRole(user.role) && !isAdminUser ? (
+                            <Badge variant="outline" className="text-xs">{ROLE_LABELS[user.role] ?? user.role}</Badge>
+                          ) : (
                           <Select value={editUserRole} onValueChange={setEditUserRole}>
                             <SelectTrigger className="w-[120px] sm:w-[150px] h-8 text-sm"><SelectValue /></SelectTrigger>
                             <SelectContent>
@@ -852,9 +909,11 @@ export default function SettingsPage() {
                               {isAdminUser && <SelectItem value="brand_manager">Brand Manager</SelectItem>}
                             </SelectContent>
                           </Select>
+                          )}
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
                             if (editUserName && editUserUsername) {
-                              editUserMutation.mutate({ id: user.id, name: editUserName, username: editUserUsername, role: editUserRole });
+                              const role = isPrivilegedRole(user.role) && !isAdminUser ? user.role : editUserRole;
+                              editUserMutation.mutate({ id: user.id, name: editUserName, username: editUserUsername, role });
                             }
                           }}><Check className="w-4 h-4 text-green-600" /></Button>
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditingUserId(null)}><X className="w-4 h-4 text-muted-foreground" /></Button>
@@ -907,6 +966,17 @@ export default function SettingsPage() {
                           >
                             {user.isActive ? <><EyeOff className="w-3.5 h-3.5 mr-1" /> Deactivate</> : <><Eye className="w-3.5 h-3.5 mr-1" /> Activate</>}
                           </Button>
+                          {isAdminUser && user.id !== authUser?.id && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive"
+                              onClick={() => setUserPendingDelete(user)}
+                              aria-label={`Delete ${user.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}

@@ -12,6 +12,19 @@ export function isAdmin(role: string | null | undefined): boolean {
   return role === "admin";
 }
 
+/** Only an Admin may remove an account, and not their own login. */
+export function deleteUserDecision(
+  actorRole: string | null | undefined,
+  actorId: string,
+  targetId: string,
+  targetExists: boolean,
+): "ok" | "forbidden" | "not_found" | "self" {
+  if (!isAdmin(actorRole)) return "forbidden";
+  if (!targetExists) return "not_found";
+  if (actorId === targetId) return "self";
+  return "ok";
+}
+
 export function canSeePay(role: string | null | undefined): boolean {
   return role === "admin" || role === "sales_manager";
 }
@@ -55,9 +68,29 @@ export function canOpenSettings(role: string | null | undefined): boolean {
   return role === "admin" || role === "sales_manager" || role === "brand_manager";
 }
 
+export function isPrivilegedRole(role: string | null | undefined): boolean {
+  return !!role && PRIVILEGED_ROLES.has(role);
+}
+
+/**
+ * Who may grant a role on create, or when the role actually changes.
+ * Sales Managers may add and edit everyday accounts (BA, part-time, management).
+ * Admin, Sales Manager, and Brand Manager roles stay with Admin.
+ */
 export function canAssignRole(actorRole: string | null | undefined, newRole: string): boolean {
-  if (!PRIVILEGED_ROLES.has(newRole)) return actorRole === "admin" || actorRole === "management";
-  return actorRole === "admin";
+  if (isPrivilegedRole(newRole)) return actorRole === "admin";
+  return actorRole === "admin" || actorRole === "sales_manager" || actorRole === "management";
+}
+
+/** Unchanged roles are allowed. Demoting a privileged account stays Admin-only. */
+export function canChangeUserRole(
+  actorRole: string | null | undefined,
+  currentRole: string | null | undefined,
+  nextRole: string | undefined,
+): boolean {
+  if (!nextRole || (currentRole !== undefined && nextRole === currentRole)) return true;
+  if (isPrivilegedRole(currentRole) && actorRole !== "admin") return false;
+  return canAssignRole(actorRole, nextRole);
 }
 
 /**

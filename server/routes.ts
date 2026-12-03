@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
 import { commissionRepo } from "./commissionRepo";
 import { monthDoorOwners } from "./commissionCompute";
-import { canOpenSettings, canUseOfficeScreens } from "@shared/access";
+import { canOpenSettings, canUseOfficeScreens, deleteUserDecision } from "@shared/access";
 import { brandMatchesReportCode } from "@shared/scheme";
 import { attachStaff, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
 import multer from "multer";
@@ -394,7 +394,7 @@ export async function registerRoutes(
       }
       const actor = await storage.getUser(req.session.userId!);
       if (!assertRoleChange(actor?.role ?? "", role || "ba")) {
-        return res.status(403).json({ error: "Only an admin can assign that role" });
+        return res.status(403).json({ error: "You cannot assign that role" });
       }
       const hashed = await bcrypt.hash(pin, 10);
       const user = await storage.createUser({ username, pin: hashed, name, role: role || "ba", isActive: true });
@@ -412,9 +412,13 @@ export async function registerRoutes(
         updates.pin = await bcrypt.hash(updates.pin, 10);
       }
       if (updates.role) {
-        const actor = await storage.getUser(req.session.userId!);
-        if (!assertRoleChange(actor?.role ?? "", updates.role)) {
-          return res.status(403).json({ error: "Only an admin can assign that role" });
+        const [actor, existing] = await Promise.all([
+          storage.getUser(req.session.userId!),
+          storage.getUser(req.params.id as string),
+        ]);
+        if (!existing) return res.status(404).json({ error: "Not found" });
+        if (!assertRoleChange(actor?.role ?? "", updates.role, existing.role)) {
+          return res.status(403).json({ error: "You cannot assign that role" });
         }
       }
       const user = await storage.updateUser(req.params.id as string, updates);
@@ -423,6 +427,25 @@ export async function registerRoutes(
     } catch (err: any) {
       const msg = err.message?.includes("unique") || err.message?.includes("UNIQUE") ? "Username already exists" : err.message;
       res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete("/api/users/:id", requireSettings, async (req, res) => {
+    try {
+      const targetId = req.params.id as string;
+      const [actor, existing] = await Promise.all([
+        storage.getUser(req.session.userId!),
+        storage.getUser(targetId),
+      ]);
+      const decision = deleteUserDecision(actor?.role, actor?.id ?? "", targetId, !!existing);
+      if (decision === "forbidden") return res.status(403).json({ error: "Only an admin can delete a user" });
+      if (decision === "self") return res.status(400).json({ error: "You cannot delete your own account" });
+      if (decision === "not_found") return res.status(404).json({ error: "Not found" });
+      const removed = await storage.deleteUser(targetId);
+      if (!removed) return res.status(404).json({ error: "Not found" });
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || "Could not delete this user" });
     }
   });
 

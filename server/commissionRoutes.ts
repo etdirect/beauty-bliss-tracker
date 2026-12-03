@@ -12,7 +12,7 @@ import {
   targetPreview,
 } from "./commissionCompute";
 import {
-  canAssignRole,
+  canChangeUserRole,
   canEditActuals,
   canEditCommissionSettings,
   canEditRoster,
@@ -781,7 +781,6 @@ export function registerCommissionRoutes(app: Express) {
   });
 }
 
-export function assertRoleChange(actorRole: string, nextRole: string | undefined): boolean {
-  if (!nextRole) return true;
-  return canAssignRole(actorRole, nextRole);
+export function assertRoleChange(actorRole: string, nextRole: string | undefined, currentRole?: string): boolean {
+  return canChangeUserRole(actorRole, currentRole, nextRole);
 }
