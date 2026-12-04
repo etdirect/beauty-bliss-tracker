@@ -25,6 +25,7 @@ import {
   payRouteDecision,
 } from "@shared/access";
 import { partTimerDayParts } from "@shared/commission";
+import { usualDoorIds } from "@shared/doorMix";
 import { posIdsForCounter } from "@shared/scheme";
 import { previousMonths } from "@shared/hkTime";
 
@@ -228,11 +229,10 @@ export function registerCommissionRoutes(app: Express) {
     if (!canSetDoorMix(user.role)) return deny(res);
     const month = String(req.query.month || "");
     if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Choose a month." });
-    const [users, assignments, locations, counters, mixes] = await Promise.all([
+    const [users, assignments, locations, mixes] = await Promise.all([
       storage.getUsers(),
       storage.getUserPosAssignments(),
       storage.getPosLocations(),
-      activeCounters(),
       commissionRepo().listDoorMix(month),
     ]);
     const shops = locations
@@ -242,19 +242,15 @@ export function registerCommissionRoutes(app: Express) {
     const bas = users
       .filter(person => person.isActive && person.role === "ba" && person.canViewHistory && !isTestAccount(person))
       .map(person => {
-        const assigned = new Set(assignments.filter(link => link.userId === person.id).map(link => link.posId));
-        const usual = new Set<string>();
-        for (const counter of counters) {
-          const memberIds = posIdsForCounter(counter, locations);
-          if (memberIds.some(id => assigned.has(id))) for (const id of memberIds) usual.add(id);
-        }
+        const assigned = assignments.filter(link => link.userId === person.id).map(link => link.posId);
+        const usual = usualDoorIds(assigned, shops.map(shop => shop.id));
         const selected = mixes.filter(row => row.userId === person.id).map(row => row.posId);
         return {
           id: person.id,
           name: person.name,
-          usualPosIds: Array.from(usual),
+          usualPosIds: usual,
           selectedPosIds: mixes.some(row => row.userId === person.id) ? selected : null,
-          assignedPosIds: Array.from(assigned),
+          assignedPosIds: usual,
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -289,6 +285,15 @@ export function registerCommissionRoutes(app: Express) {
     }
     try {
       await commissionRepo().saveDoorMix(userId, month, posIds, user.id);
+      if (posIds.length > 0) {
+        const current = assignments.filter(link => link.userId === userId).map(link => link.posId);
+        for (const id of posIds) {
+          if (!current.includes(id)) await storage.setUserPosAssignment(userId, id, true);
+        }
+        for (const id of current) {
+          if (!posIds.includes(id)) await storage.setUserPosAssignment(userId, id, false);
+        }
+      }
       res.json({ ok: true });
     } catch (err) { fail(res, err); }
   });

@@ -447,6 +447,8 @@ export default function SettingsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-duty"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/commission/counters"] });
       setEditingUserId(null);
       toast({ title: "User updated" });
     },
@@ -460,6 +462,9 @@ export default function SettingsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/user-pos-assignments"] });
+      queryClient.invalidateQueries({ queryKey: ["door-mix"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-duty"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/commission/counters"] });
     },
   });
 

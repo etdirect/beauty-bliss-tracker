@@ -69,6 +69,18 @@ describe("shop matching", () => {
     ];
     expect(posIdsForCounter({ code: "HC", channel: "LOGON", members: [] }, shops)).toEqual(["hc"]);
   });
+
+  it("uses the shop Settings shows, not an old switched-off copy", () => {
+    const shops = [
+      { id: "old", salesChannel: "SOGO", storeCode: "KT", storeName: "SOGO Kai Tak", isActive: false },
+      { id: "ktk", salesChannel: "SOGO", storeCode: "KTK", storeName: "Kai Tak", isActive: true },
+    ];
+    expect(posIdsForCounter({
+      code: "KTK",
+      channel: "SOGO",
+      members: [{ shopCode: "KTK", posId: "old" }],
+    }, shops)).toEqual(["ktk"]);
+  });
 });
 
 describe("section 8.1 spec cases", () => {

@@ -199,6 +199,8 @@ export interface PosLike {
   salesChannel: string;
   storeCode: string;
   storeName?: string;
+  /** Missing means the shop is still in use. Settings only shows shops that are in use. */
+  isActive?: boolean;
 }
 
 /** LOG and LOGON are the same channel. The settings screen shows the first three letters (SOG/CWB). */
@@ -244,21 +246,30 @@ export function counterLabel(channel: string, storeName: string | null | undefin
   return `${channel} ${name}`;
 }
 
-/** Every live shop id that belongs to this counter, including ones not linked yet. */
+/** Shops still in use. Settings hides a shop once it is switched off. */
+function liveShops(locations: PosLike[]): PosLike[] {
+  return locations.filter(loc => loc.isActive !== false);
+}
+
+/**
+ * Shop ids for this counter that match the ticks in Settings → Users.
+ * An old, switched-off copy of the same shop is ignored, so Duty Record
+ * cannot name a BA who is not ticked on the shop you can see.
+ */
 export function posIdsForCounter(
   counter: { code: string; channel: string; members?: { shopCode?: string | null; posId?: string | null }[] },
   locations: PosLike[],
 ): string[] {
-  const ids = new Set<string>();
+  const live = liveShops(locations);
   const codes = new Set<string>();
   for (const member of counter.members ?? []) {
-    if (member.posId) ids.add(member.posId);
     if (member.shopCode) codes.add(member.shopCode);
   }
   if (codes.size === 0 && counter.code && counter.code !== "AEON") codes.add(counter.code);
+  const ids = new Set<string>();
   for (const code of codes) {
     const want = code.toUpperCase();
-    const byCode = locations.filter(loc => {
+    const byCode = live.filter(loc => {
       const one = matchPos([loc], counter.channel || "", code);
       return !!one && shopCodeOf(one.storeCode) === want;
     });
@@ -266,13 +277,12 @@ export function posIdsForCounter(
       for (const loc of byCode) ids.add(loc.id);
       continue;
     }
-    const hinted = matchPos(locations, counter.channel || "", code);
+    const hinted = matchPos(live, counter.channel || "", code);
     if (hinted) ids.add(hinted.id);
   }
   if (ids.size === 0) {
-    for (const loc of locations) {
-      const code = (loc.storeCode || "").toUpperCase().trim().split(/[/_\s-]+/).filter(Boolean).pop() ?? "";
-      if (codes.has(code)) ids.add(loc.id);
+    for (const member of counter.members ?? []) {
+      if (member.posId && live.some(loc => loc.id === member.posId)) ids.add(member.posId);
     }
   }
   return Array.from(ids);

@@ -41,7 +41,7 @@ export default function StoreCombinationPage() {
   useEffect(() => {
     if (!data) return;
     const next: Record<string, string[]> = {};
-    for (const ba of data.bas) next[ba.id] = ba.selectedPosIds ?? ba.usualPosIds;
+    for (const ba of data.bas) next[ba.id] = ba.assignedPosIds;
     setPicks(next);
   }, [data]);
 
@@ -53,6 +53,8 @@ export default function StoreCombinationPage() {
       queryClient.invalidateQueries({ queryKey: ["door-mix"] });
       queryClient.invalidateQueries({ queryKey: ["commission-duty"] });
       queryClient.invalidateQueries({ queryKey: ["commission-actuals"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/user-pos-assignments"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/commission/counters"] });
       refetch();
       toast({ title: "Store combination saved" });
     },
@@ -78,7 +80,7 @@ export default function StoreCombinationPage() {
     <OfficePage>
       <OfficeHeader
         title="Store combination"
-        description="Choose the doors each full-time BA covers in a month. One door, or several. Duty Record still says which of those doors she is in on each day. A month with no save keeps her usual doors."
+        description="The doors lit here are the same ticks as Settings → Users for that BA. Tick a door and save, and that door is ticked on her name in Settings too. Duty Record uses those same ticks."
       />
       <ControlCard>
         <Field label="Month" className="max-w-xs">
@@ -93,15 +95,20 @@ export default function StoreCombinationPage() {
       {(data?.bas ?? []).map(ba => {
         const chosen = picks[ba.id] ?? [];
         const saved = ba.selectedPosIds;
-        const usualLabels = ba.usualPosIds.map(label).join(", ") || "none";
-        const unchanged = saved != null ? sameDoors(saved, chosen) : sameDoors(ba.usualPosIds, chosen);
+        const settingsLabels = ba.assignedPosIds.map(label).join(", ");
+        const matchesSettings = sameDoors(ba.assignedPosIds, chosen);
+        const matchesMonth = saved == null ? matchesSettings : sameDoors(saved, chosen);
+        const unchanged = matchesSettings && matchesMonth;
         return (
           <Card key={ba.id} className="rounded-xl border border-border/80 shadow-2xs">
             <CardHeader className="p-3 sm:p-4 pb-2">
               <CardTitle className="text-base">{ba.name}</CardTitle>
               <p className="text-xs text-muted-foreground">
-                {saved ? `Saved for this month: ${saved.map(label).join(", ") || "no doors"}.` : `Not saved for this month. Usual doors: ${usualLabels}.`}
+                {settingsLabels ? `Settings → Users: ${settingsLabels}.` : "No door is ticked for her in Settings → Users."}
               </p>
+              {saved != null && !sameDoors(saved, ba.assignedPosIds) && (
+                <p className="text-xs text-amber-700">This month was saved with different doors. Save to make the month match Settings.</p>
+              )}
               <p className="text-xs font-medium">{chosen.length} {chosen.length === 1 ? "door" : "doors"} selected</p>
             </CardHeader>
             <CardContent className="p-3 sm:p-4 pt-0 space-y-4">
@@ -134,7 +141,7 @@ export default function StoreCombinationPage() {
                   </div>
                 </div>
               ))}
-              {chosen.length === 0 && <p className="text-xs text-amber-700">Tick at least one door, or use usual doors.</p>}
+              {chosen.length === 0 && <p className="text-xs text-amber-700">Tick at least one door. The same door is ticked in Settings → Users when you save.</p>}
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Button
                   className="h-11 sm:h-9"
@@ -145,7 +152,7 @@ export default function StoreCombinationPage() {
                 </Button>
                 {saved != null && (
                   <Button className="h-11 sm:h-9" variant="outline" onClick={() => save.mutate({ userId: ba.id, posIds: [] })} disabled={save.isPending}>
-                    Use usual doors
+                    Clear this month’s saved doors
                   </Button>
                 )}
               </div>

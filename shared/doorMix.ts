@@ -1,5 +1,18 @@
 /** Which doors count for each counter in one month. */
 
+/** Doors to light for a BA: the same shop ids ticked on her name in Settings. */
+export function usualDoorIds(assignedPosIds: string[], activeShopIds: string[]): string[] {
+  const live = new Set(activeShopIds);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of assignedPosIds) {
+    if (!live.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 export interface DoorMixChoice {
   userId: string;
   month: string;

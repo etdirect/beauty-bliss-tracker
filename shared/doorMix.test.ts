@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { resolveCounterShops } from "./doorMix";
+import { resolveCounterShops, usualDoorIds } from "./doorMix";
 
 const counters = [
   { id: "aeon", posIds: ["KH", "SK"] },
   { id: "kb-home", posIds: ["KB"] },
 ];
+
+describe("settings ticks", () => {
+  it("lights only the doors ticked on her name", () => {
+    expect(usualDoorIds(["KH", "old-ktk", "KH"], ["KH", "KTK", "SK"])).toEqual(["KH"]);
+  });
+});
 
 describe("monthly door mix", () => {
   it("keeps the usual doors when nothing is saved", () => {

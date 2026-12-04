@@ -429,7 +429,7 @@ export default function DutyPage() {
         description="From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. If the day is split, add a second part-timer and her hours. Until you save, commission uses the 6-rest-day estimate."
       >
         {multi && (
-          <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. {data?.mixSet ? "Doors come from Store combination." : "These are her usual doors. Change a month on Store combination."}</p>
+          <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. Who is assigned follows the ticks in Settings → Users.</p>
         )}
       </OfficeHeader>
 
