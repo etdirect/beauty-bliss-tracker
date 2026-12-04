@@ -21,6 +21,8 @@ const STATUSES = [
   ["UNPAID_LEAVE", "Unpaid leave"],
 ] as const;
 
+const dayControl = "h-7 px-2 py-0 text-xs [&>svg]:h-3 [&>svg]:w-3";
+
 type Day = {
   date: string;
   posId: string | null;
@@ -48,14 +50,14 @@ function CoverPick({
   return (
     <>
       <Select value={userId || "none"} onValueChange={v => onUser(v === "none" ? null : v)}>
-        <SelectTrigger className={touchControl}><SelectValue placeholder={userPlaceholder} /></SelectTrigger>
+        <SelectTrigger className={dayControl}><SelectValue placeholder={userPlaceholder} /></SelectTrigger>
         <SelectContent>
           <SelectItem value="none">{userPlaceholder}</SelectItem>
           {people.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
         </SelectContent>
       </Select>
       <Select value={hours ? String(hours) : "none"} onValueChange={v => onHours(v === "none" ? null : Number(v))}>
-        <SelectTrigger className={touchControl}><SelectValue placeholder={hoursPlaceholder} /></SelectTrigger>
+        <SelectTrigger className={dayControl}><SelectValue placeholder={hoursPlaceholder} /></SelectTrigger>
         <SelectContent>
           <SelectItem value="none">{hoursPlaceholder}</SelectItem>
           {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <SelectItem key={n} value={String(n)}>{n} {n === 1 ? "hr" : "hrs"}</SelectItem>)}
@@ -75,7 +77,7 @@ function weekdayLabel(date: string) {
 
 function DayCard({
   day, elsewhere, otherLabel, here, multi, shopPosId, fallbackShopId,
-  stationedId, stationedName, bas, fullTimeBas, partTimeBas, partTimers, soleId, textClass, cardClass, onChange,
+  stationedId, stationedName, bas, fullTimeBas, partTimeBas, partTimers, textClass, cardClass, onChange,
 }: {
   day: Day;
   elsewhere: boolean;
@@ -90,7 +92,6 @@ function DayCard({
   fullTimeBas: any[];
   partTimeBas: any[];
   partTimers: any[];
-  soleId: string | null;
   textClass: string;
   cardClass: string;
   onChange: (date: string, patch: Partial<Day>) => void;
@@ -99,10 +100,10 @@ function DayCard({
   const showSecond = secondOpen || !!day.partTimeUserId2 || day.coverHours2 != null;
   const others = (chosen: string | null) => partTimers.filter(p => p.id !== chosen);
   return (
-    <div className={`rounded-xl border p-3 space-y-2 ${elsewhere ? "bg-muted/40" : cardClass}`}>
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="text-sm font-semibold">{weekdayLabel(day.date)} {day.date.slice(8)}</div>
-        <div className="text-[11px] text-muted-foreground">{day.date}</div>
+    <div className={`min-w-0 rounded-lg border p-2 space-y-1 ${elsewhere ? "bg-muted/40" : cardClass}`}>
+      <div className="flex items-baseline justify-between gap-1">
+        <div className="text-xs font-semibold">{weekdayLabel(day.date)} {day.date.slice(8)}</div>
+        <div className="text-[10px] text-muted-foreground">{day.date.slice(5)}</div>
       </div>
       {elsewhere ? (
         <p className="text-sm text-muted-foreground">At {otherLabel}</p>
@@ -125,7 +126,7 @@ function DayCard({
             coverHours2: v === "WORKED" ? null : day.coverHours2,
           })}
         >
-          <SelectTrigger className={touchControl} aria-label={`${weekdayLabel(day.date)} ${day.date.slice(8)} status`}><SelectValue /></SelectTrigger>
+          <SelectTrigger className={dayControl} aria-label={`${weekdayLabel(day.date)} ${day.date.slice(8)} status`}><SelectValue /></SelectTrigger>
           <SelectContent>
             {multi && <SelectItem value="away">Not at this door</SelectItem>}
             {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
@@ -135,7 +136,7 @@ function DayCard({
       {!elsewhere && day.status && day.status !== "WORKED" && day.posId && (
         <>
           <Select value={day.substitutionType || "planned"} onValueChange={v => onChange(day.date, { substitutionType: v })}>
-            <SelectTrigger className={touchControl}><SelectValue /></SelectTrigger>
+            <SelectTrigger className={dayControl}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="planned">Planned cover</SelectItem>
               <SelectItem value="unexpected">Unexpected</SelectItem>
@@ -154,7 +155,7 @@ function DayCard({
             onHours={coverHours => onChange(day.date, { coverHours })}
           />
           {showSecond ? (
-            <div className="space-y-2 rounded-lg border border-dashed p-2">
+            <div className="space-y-1 rounded-md border border-dashed p-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">Second part-timer</span>
                 <Button
@@ -180,24 +181,15 @@ function DayCard({
               />
             </div>
           ) : (
-            <Button type="button" variant="outline" className="h-11 w-full sm:h-9" onClick={() => setSecondOpen(true)}>
+            <Button type="button" variant="outline" className="h-7 w-full px-2 text-xs" onClick={() => setSecondOpen(true)}>
               Add a second part-timer
             </Button>
-          )}
-          {!soleId && (bas.length > 0 || stationedId) && (
-            <Select value={day.regularUserId || "none"} onValueChange={v => onChange(day.date, { regularUserId: v === "none" ? null : v })}>
-              <SelectTrigger className={`${touchControl} font-medium ${textClass}`}><SelectValue placeholder="BA" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Regular BA</SelectItem>
-                {fullTimeBas.map(p => <SelectItem key={p.id} value={p.id} className={FULL_TIME_TEXT}>{p.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
           )}
         </>
       )}
       {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (!day.status || day.status === "WORKED") && (
         <Select value={day.regularUserId || "none"} onValueChange={v => onChange(day.date, { regularUserId: v === "none" ? null : v })}>
-          <SelectTrigger className={`${touchControl} font-medium ${textClass}`}><SelectValue placeholder="BA" /></SelectTrigger>
+          <SelectTrigger className={`${dayControl} font-medium ${textClass}`}><SelectValue placeholder="BA" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="none">Regular BA</SelectItem>
             {stationedId && stationedName && !bas.some(p => p.id === stationedId) && (
@@ -431,7 +423,7 @@ export default function DutyPage() {
   };
 
   return (
-    <OfficePage>
+    <OfficePage className="w-full min-w-0">
       <OfficeHeader
         title="Duty record"
         description="From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. If the day is split, add a second part-timer and her hours. Until you save, commission uses the 6-rest-day estimate."
@@ -511,7 +503,7 @@ export default function DutyPage() {
         </div>
       </ControlCard>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+      <div className="grid w-full min-w-0 grid-cols-1 items-start gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
         {weeks.map(day => {
           const elsewhere = multi && !!day.posId && day.posId !== selectedDoor?.posId;
           const otherDoor = monthShops.find(shop => shop.posId === day.posId);
@@ -532,7 +524,6 @@ export default function DutyPage() {
               fullTimeBas={fullTimeBas}
               partTimeBas={partTimeBas}
               partTimers={partTimers}
-              soleId={soleFullTime(day.posId)}
               textClass={baTextClass(day.regularUserId)}
               cardClass={dayCardClass(here ? day.regularUserId : null)}
               onChange={update}
