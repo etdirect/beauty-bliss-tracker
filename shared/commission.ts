@@ -341,6 +341,10 @@ export interface DutyRecord {
   substitutionType?: SubstitutionType | null;
   coverHours?: number | null;
   hourlyRate?: number | null;
+  /** True when a second part-timer also covers this day. */
+  hasSecondCover?: boolean;
+  secondCoverHours?: number | null;
+  secondHourlyRate?: number | null;
 }
 
 export interface MonthCalcInput {
@@ -448,7 +452,16 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
     };
   }
 
-  type Raw = DutyDayInput & { posId: string | null; assigned: boolean; costSales: number; coverHours: number | null; hourlyRate: number | null };
+  type Raw = DutyDayInput & {
+    posId: string | null;
+    assigned: boolean;
+    costSales: number;
+    coverHours: number | null;
+    hourlyRate: number | null;
+    hasSecondCover: boolean;
+    secondCoverHours: number | null;
+    secondHourlyRate: number | null;
+  };
   const raw: Raw[] = [];
   let dutyIncomplete = false;
 
@@ -467,6 +480,9 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
           costSales: 0,
           coverHours: null,
           hourlyRate: null,
+          hasSecondCover: false,
+          secondCoverHours: null,
+          secondHourlyRate: null,
         });
         continue;
       }
@@ -481,6 +497,9 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
         costSales: sales,
         coverHours: duty.coverHours ?? null,
         hourlyRate: duty.hourlyRate ?? null,
+        hasSecondCover: !!duty.hasSecondCover,
+        secondCoverHours: duty.secondCoverHours ?? null,
+        secondHourlyRate: duty.secondHourlyRate ?? null,
       });
       continue;
     }
@@ -496,6 +515,9 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
       costSales: sales,
       coverHours: duty?.coverHours ?? null,
       hourlyRate: duty?.hourlyRate ?? null,
+      hasSecondCover: !!duty?.hasSecondCover,
+      secondCoverHours: duty?.secondCoverHours ?? null,
+      secondHourlyRate: duty?.secondHourlyRate ?? null,
     });
   }
 
@@ -549,6 +571,16 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
       input.partTimePlannedRate,
       input.partTimeUnexpectedRate,
     );
+    if (day.hasSecondCover) {
+      partTimerCost += partTimerDayCost(
+        day.costSales,
+        day.substitutionType,
+        day.secondCoverHours,
+        day.secondHourlyRate,
+        input.partTimePlannedRate,
+        input.partTimeUnexpectedRate,
+      );
+    }
   }
 
   const pay = monthlyCommission(counted, achievement, input.tiers, rate);

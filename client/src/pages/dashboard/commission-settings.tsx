@@ -170,7 +170,7 @@ export default function CommissionSettings() {
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <p>Wage = hours worked that day × her hourly rate. Hours are 1 to 10, entered on the duty record. The hourly rate is saved on her user record.</p>
-          <p>Commission = that day’s whole counter sales × the cover rate. It is the whole day’s sales, on every day she covers, including a long sick or maternity run.</p>
+          <p>Commission = that day’s whole counter sales × the cover rate. It is the whole day’s sales, on every day she covers, including a long sick or maternity run. When two part-timers cover the same day, each one is paid her own wage, and each one is paid commission on that day’s whole sales.</p>
           <div className="overflow-x-auto">
             <Table className="[&_td]:px-3 [&_td]:py-2 [&_th]:h-9 [&_th]:px-3">
               <TableHeader>

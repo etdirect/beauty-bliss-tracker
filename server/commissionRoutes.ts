@@ -590,32 +590,42 @@ export function registerCommissionRoutes(app: Express) {
       const salesByDate = new Map(calc.result.days.map(day => [day.date, day.sales]));
       const rateByUser = new Map<string, number | null>();
       for (const duty of calc.fig.duty) {
-        if (!duty.partTimeUserId || rateByUser.has(duty.partTimeUserId)) continue;
-        rateByUser.set(duty.partTimeUserId, await commissionRepo().hourlyRateFor(duty.partTimeUserId, month));
+        for (const id of [duty.partTimeUserId, duty.partTimeUserId2]) {
+          if (!id || rateByUser.has(id)) continue;
+          rateByUser.set(id, await commissionRepo().hourlyRateFor(id, month));
+        }
       }
       const byPerson = new Map<string, { days: number; hours: number; wage: number; commission: number; pay: number; gaps: string[] }>();
       for (const duty of calc.fig.duty) {
         if (duty.status === "WORKED" || !duty.substitutionType) continue;
-        const key = duty.partTimeUserId || "unnamed";
-        const current = byPerson.get(key) ?? { days: 0, hours: 0, wage: 0, commission: 0, pay: 0, gaps: [] };
-        const hourly = duty.partTimeUserId ? rateByUser.get(duty.partTimeUserId) ?? null : null;
-        const parts = partTimerDayParts(
-          salesByDate.get(duty.date) ?? 0,
-          duty.substitutionType,
-          duty.coverHours,
-          hourly,
-          calc.settings.partTimePlannedRate,
-          calc.settings.partTimeUnexpectedRate,
-        );
-        current.days += 1;
-        if (!parts.missingHours && duty.coverHours) current.hours += duty.coverHours;
-        current.wage += parts.wage;
-        current.commission += parts.commission;
-        current.pay += parts.pay;
-        const dayLabel = duty.date.slice(8);
-        if (parts.missingHours) current.gaps.push(`${dayLabel}: hours not set`);
-        if (parts.missingRate) current.gaps.push(`${dayLabel}: hourly rate not set`);
-        byPerson.set(key, current);
+        const covers = [
+          { userId: duty.partTimeUserId, hours: duty.coverHours ?? null },
+          ...(duty.partTimeUserId2 || duty.coverHours2 != null
+            ? [{ userId: duty.partTimeUserId2 ?? null, hours: duty.coverHours2 ?? null }]
+            : []),
+        ];
+        for (const cover of covers) {
+          const key = cover.userId || "unnamed";
+          const current = byPerson.get(key) ?? { days: 0, hours: 0, wage: 0, commission: 0, pay: 0, gaps: [] };
+          const hourly = cover.userId ? rateByUser.get(cover.userId) ?? null : null;
+          const parts = partTimerDayParts(
+            salesByDate.get(duty.date) ?? 0,
+            duty.substitutionType,
+            cover.hours,
+            hourly,
+            calc.settings.partTimePlannedRate,
+            calc.settings.partTimeUnexpectedRate,
+          );
+          current.days += 1;
+          if (!parts.missingHours && cover.hours) current.hours += cover.hours;
+          current.wage += parts.wage;
+          current.commission += parts.commission;
+          current.pay += parts.pay;
+          const dayLabel = duty.date.slice(8);
+          if (parts.missingHours) current.gaps.push(`${dayLabel}: hours not set`);
+          if (parts.missingRate) current.gaps.push(`${dayLabel}: hourly rate not set`);
+          byPerson.set(key, current);
+        }
       }
       for (const [personId, pay] of Array.from(byPerson.entries())) {
         partTime.push({

@@ -222,6 +222,32 @@ describe("section 8.3 part-timer cost", () => {
   it("15 six planned days", () => {
     cent(partTimerDayCost(DAY, "planned", hours, rate) * 6, 3380);
   });
+  it("two part-timers on the same day are each paid their own wage plus the full day's cover commission", () => {
+    const rows = duty(monthDates(MONTH).map(() => "WORKED" as DutyStatus));
+    rows[0] = {
+      ...rows[0],
+      status: "REST",
+      substitutionType: "planned",
+      coverHours: 5,
+      hourlyRate: 80,
+      hasSecondCover: true,
+      secondCoverHours: 5,
+      secondHourlyRate: 70,
+    };
+    const r = calculateMonth({
+      month: MONTH,
+      aeon: false,
+      shopIds: ["shop"],
+      dailySales: flatSales("shop", DAY),
+      duty: rows,
+      shopActuals: null,
+      tiers: DEFAULT_TIERS_L,
+      brandTargets: [{ brandId: "A", target: 1 }],
+      brandSales: [{ brandId: "A", amount: 1 }],
+      brandActuals: null,
+    });
+    cent(r.partTimerCost, partTimerDayCost(DAY, "planned", 5, 80) + partTimerDayCost(DAY, "planned", 5, 70));
+  });
   it("missing hours or hourly rate still counts the sales commission and no wage", () => {
     const commission = 0.025 * DAY;
     const noHours = partTimerDayParts(DAY, "planned", null, rate);

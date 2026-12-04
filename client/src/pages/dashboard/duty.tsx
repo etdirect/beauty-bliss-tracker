@@ -29,8 +29,41 @@ type Day = {
   partTimeUserId: string | null;
   substitutionType: string | null;
   coverHours: number | null;
+  partTimeUserId2: string | null;
+  coverHours2: number | null;
   note: string | null;
 };
+
+function CoverPick({
+  people, userId, hours, userPlaceholder, hoursPlaceholder, onUser, onHours,
+}: {
+  people: { id: string; name: string }[];
+  userId: string | null;
+  hours: number | null;
+  userPlaceholder: string;
+  hoursPlaceholder: string;
+  onUser: (id: string | null) => void;
+  onHours: (hours: number | null) => void;
+}) {
+  return (
+    <>
+      <Select value={userId || "none"} onValueChange={v => onUser(v === "none" ? null : v)}>
+        <SelectTrigger className={touchControl}><SelectValue placeholder={userPlaceholder} /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">{userPlaceholder}</SelectItem>
+          {people.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Select value={hours ? String(hours) : "none"} onValueChange={v => onHours(v === "none" ? null : Number(v))}>
+        <SelectTrigger className={touchControl}><SelectValue placeholder={hoursPlaceholder} /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">{hoursPlaceholder}</SelectItem>
+          {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <SelectItem key={n} value={String(n)}>{n} {n === 1 ? "hr" : "hrs"}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </>
+  );
+}
 
 // Full-time BA = "Can view past sales data" is on. Part-time BA = that box is off.
 const FULL_TIME_TEXT = "text-teal-800 dark:text-teal-300";
@@ -62,6 +95,9 @@ function DayCard({
   cardClass: string;
   onChange: (date: string, patch: Partial<Day>) => void;
 }) {
+  const [secondOpen, setSecondOpen] = useState(false);
+  const showSecond = secondOpen || !!day.partTimeUserId2 || day.coverHours2 != null;
+  const others = (chosen: string | null) => partTimers.filter(p => p.id !== chosen);
   return (
     <div className={`rounded-xl border p-3 space-y-2 ${elsewhere ? "bg-muted/40" : cardClass}`}>
       <div className="flex items-baseline justify-between gap-2">
@@ -77,12 +113,16 @@ function DayCard({
             status: "",
             posId: null,
             substitutionType: null,
+            partTimeUserId2: null,
+            coverHours2: null,
           } : {
             status: v,
             posId: multi ? shopPosId : (day.posId || fallbackShopId),
             regularUserId: day.regularUserId || stationedId,
             substitutionType: v === "WORKED" ? null : (day.substitutionType || "planned"),
             coverHours: v === "WORKED" ? null : day.coverHours,
+            partTimeUserId2: v === "WORKED" ? null : day.partTimeUserId2,
+            coverHours2: v === "WORKED" ? null : day.coverHours2,
           })}
         >
           <SelectTrigger className={touchControl} aria-label={`${weekdayLabel(day.date)} ${day.date.slice(8)} status`}><SelectValue /></SelectTrigger>
@@ -101,13 +141,49 @@ function DayCard({
               <SelectItem value="unexpected">Unexpected</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={day.partTimeUserId || "none"} onValueChange={v => onChange(day.date, { partTimeUserId: v === "none" ? null : v })}>
-            <SelectTrigger className={touchControl}><SelectValue placeholder="Part-timer" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Part-timer</SelectItem>
-              {partTimers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <CoverPick
+            people={others(day.partTimeUserId2)}
+            userId={day.partTimeUserId}
+            hours={day.coverHours}
+            userPlaceholder="Part-timer"
+            hoursPlaceholder="No. of hours"
+            onUser={id => onChange(day.date, {
+              partTimeUserId: id,
+              ...(id && id === day.partTimeUserId2 ? { partTimeUserId2: null } : {}),
+            })}
+            onHours={coverHours => onChange(day.date, { coverHours })}
+          />
+          {showSecond ? (
+            <div className="space-y-2 rounded-lg border border-dashed p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">Second part-timer</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-8 px-2 text-xs"
+                  onClick={() => {
+                    setSecondOpen(false);
+                    onChange(day.date, { partTimeUserId2: null, coverHours2: null });
+                  }}
+                >
+                  Remove
+                </Button>
+              </div>
+              <CoverPick
+                people={others(day.partTimeUserId)}
+                userId={day.partTimeUserId2}
+                hours={day.coverHours2}
+                userPlaceholder="Second part-timer"
+                hoursPlaceholder="Her hours"
+                onUser={id => onChange(day.date, { partTimeUserId2: id })}
+                onHours={coverHours2 => onChange(day.date, { coverHours2 })}
+              />
+            </div>
+          ) : (
+            <Button type="button" variant="outline" className="h-11 w-full sm:h-9" onClick={() => setSecondOpen(true)}>
+              Add a second part-timer
+            </Button>
+          )}
           {!soleId && (bas.length > 0 || stationedId) && (
             <Select value={day.regularUserId || "none"} onValueChange={v => onChange(day.date, { regularUserId: v === "none" ? null : v })}>
               <SelectTrigger className={`${touchControl} font-medium ${textClass}`}><SelectValue placeholder="BA" /></SelectTrigger>
@@ -117,13 +193,6 @@ function DayCard({
               </SelectContent>
             </Select>
           )}
-          <Select value={day.coverHours ? String(day.coverHours) : "none"} onValueChange={v => onChange(day.date, { coverHours: v === "none" ? null : Number(v) })}>
-            <SelectTrigger className={touchControl}><SelectValue placeholder="No. of hours" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">No. of hours</SelectItem>
-              {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <SelectItem key={n} value={String(n)}>{n} {n === 1 ? "hr" : "hrs"}</SelectItem>)}
-            </SelectContent>
-          </Select>
         </>
       )}
       {!elsewhere && (here && day.posId) && (bas.length > 0 || stationedId) && (!day.status || day.status === "WORKED") && (
@@ -250,6 +319,8 @@ export default function DutyPage() {
           partTimeUserId: row.partTimeUserId,
           substitutionType: row.substitutionType,
           coverHours: row.coverHours ?? null,
+          partTimeUserId2: row.partTimeUserId2 ?? null,
+          coverHours2: row.coverHours2 ?? null,
           note: row.note,
         };
       }
@@ -261,6 +332,8 @@ export default function DutyPage() {
         partTimeUserId: null,
         substitutionType: null,
         coverHours: null,
+        partTimeUserId2: null,
+        coverHours2: null,
         note: null,
       };
     }));
@@ -317,7 +390,7 @@ export default function DutyPage() {
     if (!bulkFrom || !bulkTo) return;
     setDays(prev => prev.map(d => {
       if (d.date < bulkFrom || d.date > bulkTo) return d;
-      if (bulkStatus === "away") return { ...d, posId: null, status: "", substitutionType: null };
+      if (bulkStatus === "away") return { ...d, posId: null, status: "", substitutionType: null, partTimeUserId2: null, coverHours2: null };
       const shop = multi ? (selectedDoor?.posId || null) : (monthShops[0]?.posId || d.posId);
       return { ...d, posId: shop, status: bulkStatus, regularUserId: d.regularUserId || stationedId, substitutionType: bulkStatus === "WORKED" ? null : (d.substitutionType || "planned") };
     }));
@@ -361,7 +434,7 @@ export default function DutyPage() {
     <OfficePage>
       <OfficeHeader
         title="Duty record"
-        description="From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. Until you save, commission uses the 6-rest-day estimate."
+        description="From October 2026, each day starts as Worked for the full-time BA assigned to that store. Change only the rest days, name the part-timer covering them, and choose how many hours she worked. If the day is split, add a second part-timer and her hours. Until you save, commission uses the 6-rest-day estimate."
       >
         {multi && (
           <p className="text-sm text-muted-foreground">Each AEON door is its own counter. Choose the door above, then mark the days she is there. {data?.mixSet ? "Doors come from Store combination." : "These are her usual doors. Change a month on Store combination."}</p>

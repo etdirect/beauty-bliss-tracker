@@ -69,6 +69,9 @@ export interface DutyRow {
   substitutionType: SubstitutionType | null;
   /** Hours the cover person worked. Empty on a normal worked day. */
   coverHours?: number | null;
+  /** Second part-timer on the same day, when the shift is split. */
+  partTimeUserId2?: string | null;
+  coverHours2?: number | null;
   note: string | null;
 }
 
@@ -337,13 +340,15 @@ class PgRepo implements CommissionRepo {
         continue;
       }
       await this.q(
-        `INSERT INTO duty_days (id, counter_id, pos_id, date, regular_user_id, status, part_time_user_id, substitution_type, note, cover_hours, updated_by, updated_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+        `INSERT INTO duty_days (id, counter_id, pos_id, date, regular_user_id, status, part_time_user_id, substitution_type, note, cover_hours, part_time_user_id_2, cover_hours_2, updated_by, updated_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)
          ON CONFLICT (counter_id, date) DO UPDATE SET
            pos_id = EXCLUDED.pos_id, regular_user_id = EXCLUDED.regular_user_id, status = EXCLUDED.status,
            part_time_user_id = EXCLUDED.part_time_user_id, substitution_type = EXCLUDED.substitution_type,
-           note = EXCLUDED.note, cover_hours = EXCLUDED.cover_hours, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
-        [randomUUID(), counterId, day.posId, day.date, day.regularUserId, day.status, day.partTimeUserId, day.substitutionType, day.note, coverHoursOf(day), userId, now()],
+           note = EXCLUDED.note, cover_hours = EXCLUDED.cover_hours,
+           part_time_user_id_2 = EXCLUDED.part_time_user_id_2, cover_hours_2 = EXCLUDED.cover_hours_2,
+           updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+        [randomUUID(), counterId, day.posId, day.date, day.regularUserId, day.status, day.partTimeUserId, day.substitutionType, day.note, coverHoursOf(day), secondPartTimerOf(day), coverHoursOf({ status: day.status, coverHours: day.coverHours2 }), userId, now()],
       );
     }
     await audit(this.q, null, "duty_days", `${counterId}:${month}`, old, days, userId);
@@ -602,11 +607,19 @@ function coverHoursOf(day: { status?: string | null; coverHours?: number | null 
   return n;
 }
 
+function secondPartTimerOf(day: { status?: string | null; partTimeUserId2?: string | null }): string | null {
+  if (!day.status || day.status === "WORKED") return null;
+  return day.partTimeUserId2 || null;
+}
+
 function mapDuty(r: any): DutyRow {
   return {
     id: r.id, counterId: r.counter_id, posId: r.pos_id, date: r.date,
     regularUserId: r.regular_user_id, status: r.status, partTimeUserId: r.part_time_user_id,
-    substitutionType: r.substitution_type, coverHours: r.cover_hours == null ? null : Number(r.cover_hours), note: r.note,
+    substitutionType: r.substitution_type, coverHours: r.cover_hours == null ? null : Number(r.cover_hours),
+    partTimeUserId2: r.part_time_user_id_2 ?? null,
+    coverHours2: r.cover_hours_2 == null ? null : Number(r.cover_hours_2),
+    note: r.note,
   };
 }
 function mapActual(r: any): ActualRow {
@@ -704,7 +717,14 @@ class MemRepo implements CommissionRepo {
         continue;
       }
       const idx = this.duty.findIndex(d => d.counterId === counterId && d.date === day.date);
-      const row: DutyRow = { ...day, coverHours: coverHoursOf(day), id: idx >= 0 ? this.duty[idx].id : randomUUID(), counterId };
+      const row: DutyRow = {
+        ...day,
+        coverHours: coverHoursOf(day),
+        partTimeUserId2: secondPartTimerOf(day),
+        coverHours2: coverHoursOf({ status: day.status, coverHours: day.coverHours2 }),
+        id: idx >= 0 ? this.duty[idx].id : randomUUID(),
+        counterId,
+      };
       if (idx >= 0) this.duty[idx] = row;
       else this.duty.push(row);
     }
@@ -908,6 +928,7 @@ export async function ensureCommissionSchema() {
     CREATE TABLE IF NOT EXISTS duty_days (
       id TEXT PRIMARY KEY, counter_id TEXT NOT NULL, pos_id TEXT, date TEXT NOT NULL, regular_user_id TEXT,
       status TEXT NOT NULL, part_time_user_id TEXT, substitution_type TEXT, note TEXT, cover_hours REAL,
+      part_time_user_id_2 TEXT, cover_hours_2 REAL,
       updated_by TEXT, updated_at TEXT, created_at TEXT NOT NULL, UNIQUE (counter_id, date)
     );
     CREATE TABLE IF NOT EXISTS monthly_targets (
@@ -960,6 +981,8 @@ export async function ensureCommissionSchema() {
   await q(`ALTER TABLE brand_pos_availability ADD COLUMN IF NOT EXISTS is_priority BOOLEAN NOT NULL DEFAULT false`);
   await q(`ALTER TABLE monthly_targets ADD COLUMN IF NOT EXISTS manual_amount REAL`);
   await q(`ALTER TABLE duty_days ADD COLUMN IF NOT EXISTS cover_hours REAL`);
+  await q(`ALTER TABLE duty_days ADD COLUMN IF NOT EXISTS part_time_user_id_2 TEXT`);
+  await q(`ALTER TABLE duty_days ADD COLUMN IF NOT EXISTS cover_hours_2 REAL`);
   await q(`UPDATE users SET role = 'admin' WHERE lower(username) = 'admin' AND role = 'management'`);
 
   const repo = new PgRepo(q);
