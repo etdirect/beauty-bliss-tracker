@@ -107,6 +107,12 @@ export function shareForGroup(group: LeaveGroup, runLength: number, threshold = 
   return runLength >= threshold ? 0.4 : 0.5;
 }
 
+/** Irregular rest is an unexpected no-show, so that day is always 40%, even in a short run. */
+export function shareForDay(status: DutyStatus, runLength: number, threshold = 4): number {
+  if (status === "IRREGULAR_REST") return 0.4;
+  return shareForGroup(leaveGroup(status), runLength, threshold);
+}
+
 export interface DutyDayInput {
   date: string;
   status: DutyStatus;
@@ -140,13 +146,36 @@ export function assignShares<T extends { date: string; status: DutyStatus }>(
   return sorted.map((d, idx) => ({
     ...d,
     runLength: runLength[idx],
-    share: shareForGroup(groups[idx], runLength[idx], threshold),
+    share: shareForDay(d.status, runLength[idx], threshold),
   }));
 }
 
 export function estimatedCounted(counterSales: number, days: number, restDays = 6): number {
   if (!(days > 0)) return 0;
   return counterSales * (1 - (restDays / days) * 0.5);
+}
+
+export function validCoverHours(hours?: number | null): number | null {
+  if (typeof hours === "number" && Number.isInteger(hours) && hours >= 1 && hours <= 10) return hours;
+  return null;
+}
+
+/**
+ * Share of one day's cover commission.
+ * One cover: 1. Two covers: her hours / both hours. 0 when a split cannot be weighted.
+ */
+export function coverCommissionWeight(
+  ownHours: number | null | undefined,
+  otherHours: number | null | undefined,
+  split: boolean,
+): number {
+  if (!split) return 1;
+  const own = validCoverHours(ownHours);
+  const other = validCoverHours(otherHours);
+  if (own == null || other == null) return 0;
+  const total = own + other;
+  if (!(total > 0)) return 0;
+  return own / total;
 }
 
 export function partTimerDayParts(
@@ -156,13 +185,15 @@ export function partTimerDayParts(
   hourlyRate?: number | null,
   plannedRate = DEFAULT_SETTINGS.partTimePlannedRate,
   unexpectedRate = DEFAULT_SETTINGS.partTimeUnexpectedRate,
+  commissionWeight = 1,
 ) {
   const percent = substitution === "planned" ? plannedRate : substitution === "unexpected" ? unexpectedRate : 0;
   if (percent === 0) return { wage: 0, commission: 0, pay: 0, missingHours: false, missingRate: false };
-  const commission = percent * daySales;
-  const missingHours = !(typeof hours === "number" && Number.isInteger(hours) && hours >= 1 && hours <= 10);
+  const weight = commissionWeight > 0 ? commissionWeight : 0;
+  const commission = percent * daySales * weight;
+  const missingHours = validCoverHours(hours) == null;
   const missingRate = hourlyRate == null || Number.isNaN(Number(hourlyRate));
-  const wage = missingHours || missingRate ? 0 : hours * Number(hourlyRate);
+  const wage = missingHours || missingRate ? 0 : validCoverHours(hours)! * Number(hourlyRate);
   return { wage, commission, pay: wage + commission, missingHours, missingRate };
 }
 
@@ -173,8 +204,9 @@ export function partTimerDayCost(
   hourlyRate?: number | null,
   plannedRate = DEFAULT_SETTINGS.partTimePlannedRate,
   unexpectedRate = DEFAULT_SETTINGS.partTimeUnexpectedRate,
+  commissionWeight = 1,
 ): number {
-  return partTimerDayParts(daySales, substitution, hours, hourlyRate, plannedRate, unexpectedRate).pay;
+  return partTimerDayParts(daySales, substitution, hours, hourlyRate, plannedRate, unexpectedRate, commissionWeight).pay;
 }
 
 export function reconciliationGap(provisional: number, actual: number | null, threshold = 0.05) {
@@ -563,6 +595,7 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
   let partTimerCost = 0;
   for (const day of shared) {
     if (!day.assigned) continue;
+    const split = day.hasSecondCover;
     partTimerCost += partTimerDayCost(
       day.costSales,
       day.substitutionType,
@@ -570,8 +603,9 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
       day.hourlyRate,
       input.partTimePlannedRate,
       input.partTimeUnexpectedRate,
+      coverCommissionWeight(day.coverHours, day.secondCoverHours, split),
     );
-    if (day.hasSecondCover) {
+    if (split) {
       partTimerCost += partTimerDayCost(
         day.costSales,
         day.substitutionType,
@@ -579,6 +613,7 @@ export function calculateMonth(input: MonthCalcInput): MonthCalcResult {
         day.secondHourlyRate,
         input.partTimePlannedRate,
         input.partTimeUnexpectedRate,
+        coverCommissionWeight(day.secondCoverHours, day.coverHours, true),
       );
     }
   }

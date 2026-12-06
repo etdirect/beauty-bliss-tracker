@@ -90,7 +90,7 @@ export default function CommissionSettings() {
               <span className="text-muted-foreground">Long leave starts at</span>
               <RateBox label="Long leave starts at this many days in a row" value={form.consecutiveDaysThreshold} onChange={v => setField("consecutiveDaysThreshold", v)} suffix="days in a row" />
             </div>
-            <p className="text-xs text-muted-foreground">Days in a row are calendar days with no break. Rest, irregular rest, and annual leave are one group. Sick leave and maternity leave are another group. A worked day, or a different group, starts the count again.</p>
+            <p className="text-xs text-muted-foreground">Days in a row are calendar days with no break. Rest, irregular rest, and annual leave are one group for that count. An irregular rest day is always 40% of that day’s sales, even when the run is shorter than the long-leave length. Sick leave and maternity leave are another group. A worked day, or a different group, starts the count again.</p>
             <Table className="[&_td]:px-3 [&_td]:py-2 [&_th]:h-9 [&_th]:px-3">
               <TableHeader>
                 <TableRow>
@@ -106,14 +106,19 @@ export default function CommissionSettings() {
                   <TableCell>100%</TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>Rest day, irregular rest, or annual leave</TableCell>
+                  <TableCell>Rest day or annual leave</TableCell>
                   <TableCell>Shorter than the long-leave length</TableCell>
                   <TableCell>50%</TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>Long leave: rest, irregular rest, or annual leave</TableCell>
+                  <TableCell>Long leave: rest day or annual leave</TableCell>
                   <TableCell>The long-leave length, or longer</TableCell>
                   <TableCell>40%</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell>Irregular rest</TableCell>
+                  <TableCell>Any length</TableCell>
+                  <TableCell>40%. She did not come in as expected, so this day is always 40% of that day’s sales.</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell>Sick leave or maternity leave</TableCell>
@@ -170,7 +175,7 @@ export default function CommissionSettings() {
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <p>Wage = hours worked that day × her hourly rate. Hours are 1 to 10, entered on the duty record. The hourly rate is saved on her user record.</p>
-          <p>Commission = that day’s whole counter sales × the cover rate. It is the whole day’s sales, on every day she covers, including a long sick or maternity run. When two part-timers cover the same day, each one is paid her own wage, and each one is paid commission on that day’s whole sales.</p>
+          <p>One part-timer’s commission is that day’s whole counter sales × the cover rate, on every day she covers, including a long sick or maternity run. When two part-timers cover the same day, they share that one commission by hours. Six hours and four hours means the first receives 6/10 of the day’s commission and the second receives 4/10. Each person is still paid her own wage. If either person’s hours are missing, that day’s commission waits until both hour counts are saved.</p>
           <div className="overflow-x-auto">
             <Table className="[&_td]:px-3 [&_td]:py-2 [&_th]:h-9 [&_th]:px-3">
               <TableHeader>

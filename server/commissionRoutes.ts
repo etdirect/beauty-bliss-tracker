@@ -24,7 +24,7 @@ import {
   monthEditDecision,
   payRouteDecision,
 } from "@shared/access";
-import { partTimerDayParts } from "@shared/commission";
+import { coverCommissionWeight, partTimerDayParts } from "@shared/commission";
 import { usualDoorIds } from "@shared/doorMix";
 import { posIdsForCounter } from "@shared/scheme";
 import { previousMonths } from "@shared/hkTime";
@@ -609,7 +609,10 @@ export function registerCommissionRoutes(app: Express) {
             ? [{ userId: duty.partTimeUserId2 ?? null, hours: duty.coverHours2 ?? null }]
             : []),
         ];
-        for (const cover of covers) {
+        const split = covers.length === 2;
+        for (let index = 0; index < covers.length; index++) {
+          const cover = covers[index];
+          const otherHours = split ? covers[1 - index].hours : null;
           const key = cover.userId || "unnamed";
           const current = byPerson.get(key) ?? { days: 0, hours: 0, wage: 0, commission: 0, pay: 0, gaps: [] };
           const hourly = cover.userId ? rateByUser.get(cover.userId) ?? null : null;
@@ -620,6 +623,7 @@ export function registerCommissionRoutes(app: Express) {
             hourly,
             calc.settings.partTimePlannedRate,
             calc.settings.partTimeUnexpectedRate,
+            coverCommissionWeight(cover.hours, otherHours, split),
           );
           current.days += 1;
           if (!parts.missingHours && cover.hours) current.hours += cover.hours;

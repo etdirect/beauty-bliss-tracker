@@ -12,6 +12,7 @@ import {
   median,
   monthlyCommission,
   overallAchievement,
+  coverCommissionWeight,
   partTimerDayCost,
   partTimerDayParts,
   provisionalAmount,
@@ -206,6 +207,16 @@ describe("section 8.2 duty record", () => {
     cent(r.commission, 2210);
   });
 
+  it("one irregular rest day counts 40% even though the run is short", () => {
+    const statuses = monthDates(MONTH).map(() => "WORKED" as DutyStatus);
+    statuses[0] = "IRREGULAR_REST";
+    const shares = assignShares(duty(statuses));
+    expect(shares[0].share).toBe(0.4);
+    expect(shares[1].share).toBe(1);
+    const r = run(statuses, 1);
+    cent(r.countedSales, 98000);
+  });
+
   it("leave that crosses a month end does not join into one run", () => {
     const april = assignShares([
       { date: "2026-04-30", status: "ANNUAL_LEAVE" as DutyStatus },
@@ -234,16 +245,16 @@ describe("section 8.3 part-timer cost", () => {
   it("15 six planned days", () => {
     cent(partTimerDayCost(DAY, "planned", hours, rate) * 6, 3380);
   });
-  it("two part-timers on the same day are each paid their own wage plus the full day's cover commission", () => {
+  it("two part-timers on the same day share one commission by hours and each keep their own wage", () => {
     const rows = duty(monthDates(MONTH).map(() => "WORKED" as DutyStatus));
     rows[0] = {
       ...rows[0],
       status: "REST",
       substitutionType: "planned",
-      coverHours: 5,
+      coverHours: 6,
       hourlyRate: 80,
       hasSecondCover: true,
-      secondCoverHours: 5,
+      secondCoverHours: 4,
       secondHourlyRate: 70,
     };
     const r = calculateMonth({
@@ -258,7 +269,16 @@ describe("section 8.3 part-timer cost", () => {
       brandSales: [{ brandId: "A", amount: 1 }],
       brandActuals: null,
     });
-    cent(r.partTimerCost, partTimerDayCost(DAY, "planned", 5, 80) + partTimerDayCost(DAY, "planned", 5, 70));
+    const pool = 0.025 * DAY;
+    cent(coverCommissionWeight(6, 4, true), 0.6);
+    cent(coverCommissionWeight(4, 6, true), 0.4);
+    cent(r.partTimerCost, 6 * 80 + pool * 0.6 + 4 * 70 + pool * 0.4);
+  });
+  it("a split with missing hours pays wages only and holds the commission", () => {
+    expect(coverCommissionWeight(6, null, true)).toBe(0);
+    const parts = partTimerDayParts(DAY, "planned", 6, 80, undefined, undefined, 0);
+    cent(parts.wage, 480);
+    expect(parts.commission).toBe(0);
   });
   it("missing hours or hourly rate still counts the sales commission and no wage", () => {
     const commission = 0.025 * DAY;
