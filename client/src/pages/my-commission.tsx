@@ -52,8 +52,81 @@ function BrandProgressBar({
 }) {
   const target = brand.target;
   const actual = Math.max(0, brand.actual);
-  const [draft, setDraft] = useState<number | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const extendRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const pctRef = useRef<HTMLSpanElement>(null);
+  const captionRef = useRef<HTMLParagraphElement>(null);
   const latest = useRef(value);
+  const dragging = useRef(false);
+  const live = useRef({ floor: 0, target, actual, over: false, onChange });
+  const listeners = useRef<{ move: (e: PointerEvent) => void; up: (e: PointerEvent) => void } | null>(null);
+
+  const floor = Math.min(actual, target);
+  const over = actual >= target;
+  live.current = { floor, target, actual, over, onChange };
+
+  if (!listeners.current) {
+    const paint = (amount: number) => {
+      const m = live.current;
+      const shown = Math.min(Math.max(amount, m.floor), m.target);
+      latest.current = shown;
+      const shownPct = !(m.target > 0) || m.over ? 100 : (shown / m.target) * 100;
+      const actualPct = m.over || !(m.target > 0) ? 100 : (m.actual / m.target) * 100;
+      const movedNow = !m.over && shown > m.floor + 0.5;
+      if (extendRef.current) {
+        extendRef.current.style.width = `${shownPct}%`;
+        extendRef.current.style.display = movedNow ? "" : "none";
+      }
+      if (fillRef.current) fillRef.current.style.width = `${Math.min(actualPct, shownPct)}%`;
+      if (thumbRef.current) thumbRef.current.style.left = `${shownPct}%`;
+      if (pctRef.current && m.target > 0) {
+        const ach = m.over ? (m.actual / m.target) * 100 : (shown / m.target) * 100;
+        pctRef.current.textContent = `${Math.round(ach * 10) / 10}%`;
+      }
+      if (captionRef.current && !m.over) {
+        captionRef.current.textContent = movedNow
+          ? `${formatHk(m.actual)} so far · ${formatHk(money(shown))} by month end / ${formatHk(m.target)}`
+          : `${formatHk(m.actual)} so far / ${formatHk(m.target)}`;
+      }
+      const track = trackRef.current;
+      if (track) {
+        track.setAttribute("aria-valuenow", String(Math.round(shown)));
+        track.setAttribute("aria-valuetext", `${formatHk(shown)} of ${formatHk(m.target)}`);
+      }
+    };
+    const move = (e: PointerEvent) => {
+      const track = trackRef.current;
+      if (!dragging.current || !track) return;
+      const rect = track.getBoundingClientRect();
+      if (!(rect.width > 0)) return;
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      paint(ratio * live.current.target);
+    };
+    const up = (e: PointerEvent) => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      try { trackRef.current?.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      live.current.onChange(latest.current);
+    };
+    listeners.current = { move, up };
+  }
+
+  useEffect(() => {
+    const current = listeners.current;
+    return () => {
+      dragging.current = false;
+      if (!current) return;
+      window.removeEventListener("pointermove", current.move);
+      window.removeEventListener("pointerup", current.up);
+      window.removeEventListener("pointercancel", current.up);
+    };
+  }, []);
+
   if (!(target > 0)) {
     return (
       <div className="space-y-1">
@@ -65,9 +138,7 @@ function BrandProgressBar({
     );
   }
 
-  const floor = Math.min(actual, target);
-  const shown = Math.min(Math.max(draft ?? value, floor), target);
-  const over = actual >= target;
+  const shown = Math.min(Math.max(value, floor), target);
   const actualPct = over ? 100 : (actual / target) * 100;
   const shownPct = over ? 100 : (shown / target) * 100;
   const achPct = over
@@ -78,19 +149,8 @@ function BrandProgressBar({
     ? paceTone((actual / target) * 100)
     : { fill: "bg-primary", extend: "bg-primary/35", edge: "border-primary" };
 
-  function setFromClientX(clientX: number, el: HTMLElement) {
-    if (over) return;
-    const rect = el.getBoundingClientRect();
-    if (!(rect.width > 0)) return;
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const amount = Math.max(floor, Math.min(target, ratio * target));
-    latest.current = amount;
-    setDraft(amount);
-  }
-
   function commit(next: number) {
     latest.current = next;
-    setDraft(null);
     onChange(next);
   }
 
@@ -98,9 +158,10 @@ function BrandProgressBar({
     <div className="space-y-1.5">
       <div className="flex justify-between gap-3 text-sm">
         <span className="font-medium">{brand.name}</span>
-        <span className="tabular-nums">{achPct}%</span>
+        <span ref={pctRef} className="tabular-nums">{achPct}%</span>
       </div>
       <div
+        ref={trackRef}
         className={`relative h-8 rounded-full bg-muted touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${over ? "" : "cursor-ew-resize"}`}
         role="slider"
         tabIndex={over ? -1 : 0}
@@ -111,19 +172,15 @@ function BrandProgressBar({
         aria-valuetext={`${formatHk(shown)} of ${formatHk(target)}`}
         aria-disabled={over}
         onPointerDown={e => {
-          if (over) return;
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          setFromClientX(e.clientX, e.currentTarget);
+          if (over || !listeners.current) return;
+          dragging.current = true;
+          const el = e.currentTarget;
+          try { if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch { /* nothing held */ }
+          window.addEventListener("pointermove", listeners.current.move);
+          window.addEventListener("pointerup", listeners.current.up);
+          window.addEventListener("pointercancel", listeners.current.up);
+          listeners.current.move(e.nativeEvent);
         }}
-        onPointerMove={e => {
-          if (over || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-          setFromClientX(e.clientX, e.currentTarget);
-        }}
-        onPointerUp={e => {
-          if (over || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-          commit(latest.current);
-        }}
-        onPointerCancel={() => setDraft(null)}
         onKeyDown={e => {
           if (over) return;
           const step = Math.max(100, Math.round(target / 40));
@@ -145,22 +202,21 @@ function BrandProgressBar({
           }
         }}
       >
-        <div className="absolute inset-y-1 left-1 right-1">
+        <div className="pointer-events-none absolute inset-y-1 left-1 right-1">
           <div className="relative h-full overflow-hidden rounded-full">
-            {moved && (
-              <div className={`absolute inset-y-0 left-0 rounded-full ${tone.extend}`} style={{ width: `${shownPct}%` }} />
-            )}
-            <div className={`absolute inset-y-0 left-0 rounded-full ${tone.fill}`} style={{ width: `${Math.min(actualPct, shownPct)}%` }} />
+            <div ref={extendRef} className={`absolute inset-y-0 left-0 rounded-full ${tone.extend}`} style={{ width: `${shownPct}%`, display: moved ? undefined : "none" }} />
+            <div ref={fillRef} className={`absolute inset-y-0 left-0 rounded-full ${tone.fill}`} style={{ width: `${Math.min(actualPct, shownPct)}%` }} />
           </div>
           {!over && (
             <div
+              ref={thumbRef}
               className={`absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-background shadow-sm ${tone.edge}`}
               style={{ left: `${shownPct}%` }}
             />
           )}
         </div>
       </div>
-      <p className="text-xs text-muted-foreground tabular-nums">
+      <p ref={captionRef} className="text-xs text-muted-foreground tabular-nums">
         {over
           ? actual > target
             ? `${formatHk(actual)} so far, already over ${formatHk(target)}`
