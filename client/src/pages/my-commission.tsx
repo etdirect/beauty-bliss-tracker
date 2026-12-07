@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, Redirect } from "wouter";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
@@ -52,6 +52,8 @@ function BrandProgressBar({
 }) {
   const target = brand.target;
   const actual = Math.max(0, brand.actual);
+  const [draft, setDraft] = useState<number | null>(null);
+  const latest = useRef(value);
   if (!(target > 0)) {
     return (
       <div className="space-y-1">
@@ -64,7 +66,7 @@ function BrandProgressBar({
   }
 
   const floor = Math.min(actual, target);
-  const shown = Math.min(Math.max(value, floor), target);
+  const shown = Math.min(Math.max(draft ?? value, floor), target);
   const over = actual >= target;
   const actualPct = over ? 100 : (actual / target) * 100;
   const shownPct = over ? 100 : (shown / target) * 100;
@@ -81,8 +83,15 @@ function BrandProgressBar({
     const rect = el.getBoundingClientRect();
     if (!(rect.width > 0)) return;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const amount = ratio * target;
-    onChange(Math.max(floor, Math.min(target, amount)));
+    const amount = Math.max(floor, Math.min(target, ratio * target));
+    latest.current = amount;
+    setDraft(amount);
+  }
+
+  function commit(next: number) {
+    latest.current = next;
+    setDraft(null);
+    onChange(next);
   }
 
   return (
@@ -110,24 +119,29 @@ function BrandProgressBar({
           if (over || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
           setFromClientX(e.clientX, e.currentTarget);
         }}
+        onPointerUp={e => {
+          if (over || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          commit(latest.current);
+        }}
+        onPointerCancel={() => setDraft(null)}
         onKeyDown={e => {
           if (over) return;
           const step = Math.max(100, Math.round(target / 40));
           if (e.key === "ArrowRight" || e.key === "ArrowUp") {
             e.preventDefault();
-            onChange(Math.min(target, shown + step));
+            commit(Math.min(target, shown + step));
           }
           if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
             e.preventDefault();
-            onChange(Math.max(floor, shown - step));
+            commit(Math.max(floor, shown - step));
           }
           if (e.key === "Home") {
             e.preventDefault();
-            onChange(floor);
+            commit(floor);
           }
           if (e.key === "End") {
             e.preventDefault();
-            onChange(target);
+            commit(target);
           }
         }}
       >
@@ -171,17 +185,16 @@ export default function MyCommission() {
   const [counterId, setCounterId] = useState("");
   const [projected, setProjected] = useState("");
   const [restDays, setRestDays] = useState("");
-  const [achievement, setAchievement] = useState("");
   const [sim, setSim] = useState<Record<string, number>>({});
 
   const query = `/api/pay/me?month=${month}` +
     (counterId ? `&counterId=${counterId}` : "") +
     (projected !== "" ? `&projected=${projected}` : "") +
-    (restDays !== "" ? `&restDays=${restDays}` : "") +
-    (achievement !== "" ? `&achievement=${achievement}` : "");
+    (restDays !== "" ? `&restDays=${restDays}` : "");
   const { data } = useQuery<any>({
     queryKey: ["pay-me", query],
     enabled: user?.role === "ba",
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const res = await fetch(query, { credentials: "same-origin" });
       if (!res.ok) throw new Error(await res.text());
@@ -234,13 +247,7 @@ export default function MyCommission() {
 
   useEffect(() => {
     setSim({});
-    setAchievement("");
   }, [month, counterId]);
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => setAchievement(tried == null ? "" : String(tried)), tried == null ? 0 : 250);
-    return () => window.clearTimeout(handle);
-  }, [tried]);
 
   if (user?.role !== "ba") return <Redirect to="/" />;
   if (data && !data.counter) {
@@ -253,8 +260,12 @@ export default function MyCommission() {
     );
   }
 
-  const shownAch = tried ?? data?.achievement ?? data?.achievementSoFar ?? 0;
+  const usingTry = tried != null && !!data;
+  const triedClamped = usingTry ? Math.max(0, Math.min(1, tried as number)) : null;
+  const shownAch = triedClamped ?? data?.achievementSoFar ?? 0;
   const pct = Math.round(shownAch * 1000) / 10;
+  const commission = data && triedClamped != null ? (data.G ?? 0) + (data.E ?? 0) * triedClamped : data?.commission;
+  const income = data && triedClamped != null ? ((data.income ?? 0) - (data.commission ?? 0)) + (commission ?? 0) : data?.income;
 
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-3xl mx-auto">
@@ -278,7 +289,7 @@ export default function MyCommission() {
       <div className="grid sm:grid-cols-3 gap-3">
         <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Counted sales so far</div><div className="text-lg font-semibold">{formatHk(data?.countedSoFar)}</div></CardContent></Card>
         <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">{tried != null ? "Brand achievement, month-end try" : "Brand achievement"}</div><div className="text-lg font-semibold">{pct}%</div></CardContent></Card>
-        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Projected income</div><div className="text-lg font-semibold">{formatHk(data?.income)}</div></CardContent></Card>
+        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Projected income</div><div className="text-lg font-semibold">{formatHk(income)}</div></CardContent></Card>
       </div>
 
       <Card>
@@ -299,7 +310,7 @@ export default function MyCommission() {
           <div className="sm:col-span-2 grid grid-cols-2 gap-2">
             <div>Guaranteed {formatHk(data?.G)}</div>
             <div>Extra {formatHk(data?.E)}</div>
-            <div>Commission {formatHk(data?.commission)}</div>
+            <div>Commission {formatHk(commission)}</div>
             <div>{user?.canViewHistory ? "Basic salary" : "Hourly rate"} {formatHk(user?.canViewHistory ? data?.salary : data?.hourlyRate)}</div>
           </div>
           {data?.next && (
