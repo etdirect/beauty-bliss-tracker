@@ -1,13 +1,151 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Redirect } from "wouter";
 import { useAuth } from "@/App";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { overallAchievement } from "@shared/commission";
 import { formatHk, hkMonth } from "@shared/hkTime";
+
+type BrandRow = {
+  brandId: string;
+  name: string;
+  target: number;
+  actual: number;
+  priority: boolean;
+};
+
+function money(n: number) {
+  return Math.round(n);
+}
+
+function triedAchievement(brands: BrandRow[], sim: Record<string, number>): number | null {
+  const counted = brands.filter(b => b.target > 0);
+  const moved = counted.some(b => b.priority && (sim[b.brandId] ?? b.actual) > Math.min(b.actual, b.target) + 0.5);
+  if (!moved) return null;
+  return overallAchievement(counted.map(b => ({
+    target: b.target,
+    actual: b.priority ? Math.min(sim[b.brandId] ?? b.actual, b.target) : b.actual,
+  })));
+}
+
+function BrandProgressBar({
+  brand,
+  value,
+  onChange,
+}: {
+  brand: BrandRow;
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const target = brand.target;
+  const actual = Math.max(0, brand.actual);
+  if (!(target > 0)) {
+    return (
+      <div className="space-y-1">
+        <div className="flex justify-between gap-3 text-sm">
+          <span className="font-medium">{brand.name}</span>
+          <span className="tabular-nums text-muted-foreground">{formatHk(actual)} · no target</span>
+        </div>
+      </div>
+    );
+  }
+
+  const floor = Math.min(actual, target);
+  const shown = Math.min(Math.max(value, floor), target);
+  const over = actual >= target;
+  const actualPct = over ? 100 : (actual / target) * 100;
+  const shownPct = over ? 100 : (shown / target) * 100;
+  const achPct = over
+    ? Math.round((actual / target) * 1000) / 10
+    : Math.round((shown / target) * 1000) / 10;
+  const moved = !over && shown > floor + 0.5;
+
+  function setFromClientX(clientX: number, el: HTMLElement) {
+    if (over) return;
+    const rect = el.getBoundingClientRect();
+    if (!(rect.width > 0)) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const amount = ratio * target;
+    onChange(Math.max(floor, Math.min(target, amount)));
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex justify-between gap-3 text-sm">
+        <span className="font-medium">{brand.name}</span>
+        <span className="tabular-nums">{achPct}%</span>
+      </div>
+      <div
+        className={`relative h-8 rounded-full bg-muted touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${over ? "" : "cursor-ew-resize"}`}
+        role="slider"
+        tabIndex={over ? -1 : 0}
+        aria-label={`${brand.name} month-end sales`}
+        aria-valuemin={Math.round(floor)}
+        aria-valuemax={Math.round(target)}
+        aria-valuenow={Math.round(shown)}
+        aria-valuetext={`${formatHk(shown)} of ${formatHk(target)}`}
+        aria-disabled={over}
+        onPointerDown={e => {
+          if (over) return;
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          setFromClientX(e.clientX, e.currentTarget);
+        }}
+        onPointerMove={e => {
+          if (over || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          setFromClientX(e.clientX, e.currentTarget);
+        }}
+        onKeyDown={e => {
+          if (over) return;
+          const step = Math.max(100, Math.round(target / 40));
+          if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+            e.preventDefault();
+            onChange(Math.min(target, shown + step));
+          }
+          if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+            e.preventDefault();
+            onChange(Math.max(floor, shown - step));
+          }
+          if (e.key === "Home") {
+            e.preventDefault();
+            onChange(floor);
+          }
+          if (e.key === "End") {
+            e.preventDefault();
+            onChange(target);
+          }
+        }}
+      >
+        <div className="absolute inset-y-1 left-1 right-1">
+          <div className="relative h-full overflow-hidden rounded-full">
+            {moved && (
+              <div className="absolute inset-y-0 left-0 rounded-full bg-primary/35" style={{ width: `${shownPct}%` }} />
+            )}
+            <div className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ width: `${Math.min(actualPct, shownPct)}%` }} />
+          </div>
+          {!over && (
+            <div
+              className="absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary bg-background shadow-sm"
+              style={{ left: `${shownPct}%` }}
+            />
+          )}
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {over
+          ? actual > target
+            ? `${formatHk(actual)} so far, already over ${formatHk(target)}`
+            : `${formatHk(actual)} so far, at the target`
+          : moved
+            ? `${formatHk(actual)} so far · ${formatHk(money(shown))} by month end / ${formatHk(target)}`
+            : `${formatHk(actual)} so far / ${formatHk(target)}`}
+      </p>
+    </div>
+  );
+}
 
 function basisLabel(basis: string, incomplete: boolean) {
   if (basis === "estimated") return "Estimated, no duty record";
@@ -22,12 +160,13 @@ export default function MyCommission() {
   const [projected, setProjected] = useState("");
   const [restDays, setRestDays] = useState("");
   const [achievement, setAchievement] = useState("");
+  const [sim, setSim] = useState<Record<string, number>>({});
 
   const query = `/api/pay/me?month=${month}` +
     (counterId ? `&counterId=${counterId}` : "") +
     (projected !== "" ? `&projected=${projected}` : "") +
     (restDays !== "" ? `&restDays=${restDays}` : "") +
-    (achievement !== "" ? `&achievement=${Number(achievement) / 100}` : "");
+    (achievement !== "" ? `&achievement=${achievement}` : "");
   const { data } = useQuery<any>({
     queryKey: ["pay-me", query],
     enabled: user?.role === "ba",
@@ -37,6 +176,59 @@ export default function MyCommission() {
       return res.json();
     },
   });
+
+  const serverMarksPriority = typeof data?.brands?.[0]?.priority === "boolean";
+  const { data: catalog } = useQuery<any[]>({
+    queryKey: ["/api/brands"],
+    enabled: user?.role === "ba" && !!data?.brands?.length && !serverMarksPriority,
+    queryFn: async () => {
+      const res = await fetch("/api/brands", { credentials: "same-origin" });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+  });
+  const { data: availability } = useQuery<any[]>({
+    queryKey: ["/api/brand-pos-availability"],
+    enabled: user?.role === "ba" && !!data?.brands?.length && !serverMarksPriority,
+    queryFn: async () => {
+      const res = await fetch("/api/brand-pos-availability", { credentials: "same-origin" });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+  });
+
+  const memberPos = new Set<string>((data?.counter?.members ?? []).map((m: { posId?: string | null }) => m.posId).filter((id: string | null | undefined): id is string => !!id));
+  const nameToId = new Map<string, string>((catalog ?? []).map((b: { name: string; id: string }) => [b.name, b.id]));
+  const priorityIds = new Set<string>(
+    (availability ?? [])
+      .filter((row: { isPriority?: boolean; posId?: string }) => !!row.isPriority && !!row.posId && memberPos.has(row.posId))
+      .map((row: { brandId: string }) => row.brandId),
+  );
+  const brands: BrandRow[] = (data?.brands ?? []).map((b: { brandId?: string; name: string; target: number; actual: number; priority?: boolean }) => {
+    const brandId = b.brandId || nameToId.get(b.name) || b.name;
+    return {
+      brandId,
+      name: b.name,
+      target: Number(b.target) || 0,
+      actual: Number(b.actual) || 0,
+      priority: typeof b.priority === "boolean" ? b.priority : priorityIds.has(brandId),
+    };
+  });
+  const byName = (a: BrandRow, b: BrandRow) => a.name.localeCompare(b.name);
+  const priorityBrands = brands.filter(b => b.priority).sort(byName);
+  const otherBrands = brands.filter(b => !b.priority).sort(byName);
+
+  const tried = triedAchievement(brands, sim);
+
+  useEffect(() => {
+    setSim({});
+    setAchievement("");
+  }, [month, counterId]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => setAchievement(tried == null ? "" : String(tried)), tried == null ? 0 : 250);
+    return () => window.clearTimeout(handle);
+  }, [tried]);
 
   if (user?.role !== "ba") return <Redirect to="/" />;
   if (data && !data.counter) {
@@ -49,7 +241,8 @@ export default function MyCommission() {
     );
   }
 
-  const pct = data ? Math.round((data.achievementSoFar ?? 0) * 1000) / 10 : 0;
+  const shownAch = tried ?? data?.achievement ?? data?.achievementSoFar ?? 0;
+  const pct = Math.round(shownAch * 1000) / 10;
 
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-3xl mx-auto">
@@ -72,7 +265,7 @@ export default function MyCommission() {
 
       <div className="grid sm:grid-cols-3 gap-3">
         <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Counted sales so far</div><div className="text-lg font-semibold">{formatHk(data?.countedSoFar)}</div></CardContent></Card>
-        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Brand achievement</div><div className="text-lg font-semibold">{pct}%</div></CardContent></Card>
+        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">{tried != null ? "Brand achievement, month-end try" : "Brand achievement"}</div><div className="text-lg font-semibold">{pct}%</div></CardContent></Card>
         <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Projected income</div><div className="text-lg font-semibold">{formatHk(data?.income)}</div></CardContent></Card>
       </div>
 
@@ -91,10 +284,6 @@ export default function MyCommission() {
               <Input value={restDays} placeholder={String(data?.defaultRestDays ?? 6)} onChange={e => setRestDays(e.target.value)} />
             </div>
           )}
-          <div>
-            <Label className="text-xs">Achievement override (%)</Label>
-            <Input value={achievement} placeholder={String(pct)} onChange={e => setAchievement(e.target.value)} />
-          </div>
           <div className="sm:col-span-2 grid grid-cols-2 gap-2">
             <div>Guaranteed {formatHk(data?.G)}</div>
             <div>Extra {formatHk(data?.E)}</div>
@@ -110,15 +299,47 @@ export default function MyCommission() {
       </Card>
 
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Brand progress</CardTitle></CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          {(data?.brands ?? []).map((b: any) => (
-            <div key={b.name} className="flex justify-between gap-3">
-              <span>{b.name}</span>
-              <span className="tabular-nums">{formatHk(b.actual)} / {formatHk(b.target)}</span>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Brand progress</CardTitle>
+          <CardDescription>
+            Drag a bar to the right to try a higher result by the end of the month. It cannot move below sales already recorded. Priority brands set the commission percentage. Other brands are shown separately and do not change that percentage.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6 text-sm">
+          {brands.length === 0 && <p className="text-muted-foreground">No published targets for this month yet.</p>}
+          {brands.length > 0 && (
+            <div className="flex justify-end">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSim({})} disabled={Object.keys(sim).length === 0}>
+                Use sales so far
+              </Button>
             </div>
-          ))}
-          {(data?.brands ?? []).length === 0 && <p className="text-muted-foreground">No published targets for this month yet.</p>}
+          )}
+          {priorityBrands.length > 0 && (
+            <section className="space-y-4" aria-label="Priority brands">
+              <h2 className="text-sm font-semibold">Priority brands</h2>
+              {priorityBrands.map(b => (
+                <BrandProgressBar
+                  key={b.brandId}
+                  brand={b}
+                  value={sim[b.brandId] ?? b.actual}
+                  onChange={next => setSim(prev => ({ ...prev, [b.brandId]: next }))}
+                />
+              ))}
+            </section>
+          )}
+          {otherBrands.length > 0 && (
+            <section className="space-y-4" aria-label="Other brands">
+              <h2 className="text-sm font-semibold">Other brands</h2>
+              {otherBrands.map(b => (
+                <BrandProgressBar
+                  key={b.brandId}
+                  brand={b}
+                  value={sim[b.brandId] ?? b.actual}
+                  onChange={next => setSim(prev => ({ ...prev, [b.brandId]: next }))}
+                />
+              ))}
+            </section>
+          )}
         </CardContent>
       </Card>
 

@@ -679,6 +679,12 @@ export function registerCommissionRoutes(app: Express) {
     const salary = user.canViewHistory ? (personalSalary ?? view.calc.settings.defaultBasicSalary) : null;
     const hourlyRate = user.canViewHistory ? null : await commissionRepo().hourlyRateFor(user.id, month);
     const brands = await storage.getBrands();
+    const memberPos = new Set(counter.members.map(m => m.posId).filter((id): id is string => !!id));
+    const priorityIds = new Set(
+      (await commissionRepo().priorities())
+        .filter(p => p.isPriority && memberPos.has(p.posId))
+        .map(p => p.brandId),
+    );
     res.json({
       counter: { id: counter.id, code: counter.code, name: counter.name, aeon: counter.code === "AEON", members: counter.members },
       counters: counters.map(c => ({ id: c.id, name: c.name, code: c.code })),
@@ -687,6 +693,7 @@ export function registerCommissionRoutes(app: Express) {
       hasDuty: view.hasDuty,
       countedSoFar: view.calc.result.countedSales,
       achievementSoFar: view.calc.result.achievement,
+      achievement: view.counted.achievement,
       suggested: view.suggested,
       dutyAware: view.dutyAware,
       projected: view.projected,
@@ -708,9 +715,11 @@ export function registerCommissionRoutes(app: Express) {
         share: d.share,
       })),
       brands: view.calc.targets.map(t => ({
+        brandId: t.brandId,
         name: brands.find(b => b.id === t.brandId)?.name ?? t.brandId,
         target: t.finalTarget,
         actual: view.calc.fig.brandActual.get(t.brandId) ?? view.calc.fig.brandsToDate.get(t.brandId) ?? 0,
+        priority: priorityIds.has(t.brandId),
       })),
       status: await commissionRepo().monthStatus(counter.id, month),
     });
