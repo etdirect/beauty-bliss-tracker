@@ -32,14 +32,23 @@ function triedAchievement(brands: BrandRow[], sim: Record<string, number>): numb
   })));
 }
 
+function paceTone(actualPct: number): { fill: string; extend: string; edge: string } {
+  if (actualPct >= 100) return { fill: "bg-green-600", extend: "bg-green-600/35", edge: "border-green-700" };
+  if (actualPct >= 70) return { fill: "bg-yellow-400", extend: "bg-yellow-400/80", edge: "border-yellow-600" };
+  if (actualPct >= 30) return { fill: "bg-orange-500", extend: "bg-orange-500/40", edge: "border-orange-600" };
+  return { fill: "bg-red-600", extend: "bg-red-600/35", edge: "border-red-700" };
+}
+
 function BrandProgressBar({
   brand,
   value,
   onChange,
+  paceColor,
 }: {
   brand: BrandRow;
   value: number;
   onChange: (next: number) => void;
+  paceColor?: boolean;
 }) {
   const target = brand.target;
   const actual = Math.max(0, brand.actual);
@@ -63,6 +72,9 @@ function BrandProgressBar({
     ? Math.round((actual / target) * 1000) / 10
     : Math.round((shown / target) * 1000) / 10;
   const moved = !over && shown > floor + 0.5;
+  const tone = paceColor
+    ? paceTone((actual / target) * 100)
+    : { fill: "bg-primary", extend: "bg-primary/35", edge: "border-primary" };
 
   function setFromClientX(clientX: number, el: HTMLElement) {
     if (over) return;
@@ -122,13 +134,13 @@ function BrandProgressBar({
         <div className="absolute inset-y-1 left-1 right-1">
           <div className="relative h-full overflow-hidden rounded-full">
             {moved && (
-              <div className="absolute inset-y-0 left-0 rounded-full bg-primary/35" style={{ width: `${shownPct}%` }} />
+              <div className={`absolute inset-y-0 left-0 rounded-full ${tone.extend}`} style={{ width: `${shownPct}%` }} />
             )}
-            <div className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ width: `${Math.min(actualPct, shownPct)}%` }} />
+            <div className={`absolute inset-y-0 left-0 rounded-full ${tone.fill}`} style={{ width: `${Math.min(actualPct, shownPct)}%` }} />
           </div>
           {!over && (
             <div
-              className="absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary bg-background shadow-sm"
+              className={`absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-background shadow-sm ${tone.edge}`}
               style={{ left: `${shownPct}%` }}
             />
           )}
@@ -317,10 +329,12 @@ export default function MyCommission() {
           {priorityBrands.length > 0 && (
             <section className="space-y-4" aria-label="Priority brands">
               <h2 className="text-sm font-semibold">Priority brands</h2>
+              <p className="text-xs text-muted-foreground">Colour is sales so far, not the month-end try. Under 30% red, 30–69% orange, 70–99% yellow, 100% or more green.</p>
               {priorityBrands.map(b => (
                 <BrandProgressBar
                   key={b.brandId}
                   brand={b}
+                  paceColor
                   value={sim[b.brandId] ?? b.actual}
                   onChange={next => setSim(prev => ({ ...prev, [b.brandId]: next }))}
                 />
