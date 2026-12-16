@@ -72,8 +72,52 @@ function CoverPick({
 const FULL_TIME_TEXT = "text-teal-800 dark:text-teal-300";
 const PART_TIME_TEXT = "text-violet-800 dark:text-violet-300";
 
+const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+
+function shiftIsoDate(date: string, deltaDays: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+/** 0 = Monday … 6 = Sunday, from the calendar date itself. */
+function mondayIndex(date: string): number {
+  const [y, m, d] = date.split("-").map(Number);
+  const sundayBased = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return (sundayBased + 6) % 7;
+}
+
 function weekdayLabel(date: string) {
-  return new Date(`${date}T00:00:00`).toLocaleDateString("en-HK", { weekday: "short" });
+  return WEEKDAY_LABELS[mondayIndex(date)];
+}
+
+type CalendarCell = { date: string; day: Day | null };
+
+/** Current month, plus grey leading/trailing days so each column is one weekday. */
+function calendarCells(days: Day[]): CalendarCell[] {
+  if (days.length === 0) return [];
+  const first = days[0].date;
+  const last = days[days.length - 1].date;
+  const cells: CalendarCell[] = [];
+  for (let i = mondayIndex(first); i > 0; i--) cells.push({ date: shiftIsoDate(first, -i), day: null });
+  for (const day of days) cells.push({ date: day.date, day });
+  const trailing = (7 - (cells.length % 7)) % 7;
+  for (let i = 1; i <= trailing; i++) cells.push({ date: shiftIsoDate(last, i), day: null });
+  return cells;
+}
+
+function OutsideDay({ date }: { date: string }) {
+  return (
+    <div
+      className="h-full min-w-0 rounded-lg border bg-muted/70 p-2 text-muted-foreground"
+      aria-label={`${weekdayLabel(date)} ${date}, outside this month`}
+    >
+      <div className="flex items-baseline justify-between gap-1">
+        <div className="text-xs font-semibold">{weekdayLabel(date)} {date.slice(8)}</div>
+        <div className="text-[10px]">{date.slice(5)}</div>
+      </div>
+    </div>
+  );
 }
 
 function DayCard({
@@ -101,7 +145,7 @@ function DayCard({
   const showSecond = secondOpen || !!day.partTimeUserId2 || day.coverHours2 != null;
   const others = (chosen: string | null) => partTimers.filter(p => p.id !== chosen);
   return (
-    <div className={`min-w-0 rounded-lg border p-2 space-y-1 ${elsewhere ? "bg-muted/40" : cardClass}`}>
+    <div className={`h-full min-w-0 rounded-lg border p-2 space-y-1 ${elsewhere ? "bg-muted/40" : cardClass}`}>
       <div className="flex items-baseline justify-between gap-1">
         <div className="text-xs font-semibold">{weekdayLabel(day.date)} {day.date.slice(8)}</div>
         <div className="text-[10px] text-muted-foreground">{day.date.slice(5)}</div>
@@ -510,33 +554,42 @@ export default function DutyPage() {
         </div>
       </ControlCard>
 
-      <div className="grid w-full min-w-0 grid-cols-1 items-start gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
-        {weeks.map(day => {
-          const elsewhere = multi && !!day.posId && day.posId !== selectedDoor?.posId;
-          const otherDoor = monthShops.find(shop => shop.posId === day.posId);
-          const here = !multi || day.posId === selectedDoor?.posId;
-          return (
-            <DayCard
-              key={day.date}
-              day={day}
-              elsewhere={elsewhere}
-              otherLabel={otherDoor ? shopLabel(otherDoor) : "the other door"}
-              here={here}
-              multi={multi}
-              shopPosId={selectedDoor?.posId || null}
-              fallbackShopId={monthShops[0]?.posId || null}
-              stationedId={stationedId}
-              stationedName={stationedName}
-              bas={bas}
-              fullTimeBas={fullTimeBas}
-              partTimeBas={partTimeBas}
-              partTimers={partTimers}
-              textClass={baTextClass(day.regularUserId)}
-              cardClass={dayCardClass(here ? day.regularUserId : null)}
-              onChange={update}
-            />
-          );
-        })}
+      <div className="overflow-x-auto">
+        <div className="grid min-w-[70rem] grid-cols-7 items-stretch gap-1.5">
+          {WEEKDAY_LABELS.map(label => (
+            <div key={label} className="px-1 pb-1 text-center text-xs font-semibold tracking-wide text-muted-foreground">
+              {label}
+            </div>
+          ))}
+          {calendarCells(weeks).map(cell => {
+            if (!cell.day) return <OutsideDay key={cell.date} date={cell.date} />;
+            const day = cell.day;
+            const elsewhere = multi && !!day.posId && day.posId !== selectedDoor?.posId;
+            const otherDoor = monthShops.find(shop => shop.posId === day.posId);
+            const here = !multi || day.posId === selectedDoor?.posId;
+            return (
+              <DayCard
+                key={day.date}
+                day={day}
+                elsewhere={elsewhere}
+                otherLabel={otherDoor ? shopLabel(otherDoor) : "the other door"}
+                here={here}
+                multi={multi}
+                shopPosId={selectedDoor?.posId || null}
+                fallbackShopId={monthShops[0]?.posId || null}
+                stationedId={stationedId}
+                stationedName={stationedName}
+                bas={bas}
+                fullTimeBas={fullTimeBas}
+                partTimeBas={partTimeBas}
+                partTimers={partTimers}
+                textClass={baTextClass(day.regularUserId)}
+                cardClass={dayCardClass(here ? day.regularUserId : null)}
+                onChange={update}
+              />
+            );
+          })}
+        </div>
       </div>
       <StickyActions>
         <Button className="h-11 sm:h-9" onClick={() => save.mutate()} disabled={locked || save.isPending}>Save duty record</Button>
