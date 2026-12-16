@@ -10,6 +10,7 @@ import {
   referenceMonths,
   saveBrandDoorTargets,
   targetPreview,
+  targetsOverview,
 } from "./commissionCompute";
 import {
   canChangeUserRole,
@@ -27,6 +28,7 @@ import {
 import { coverCommissionWeight, partTimerDayParts } from "@shared/commission";
 import { usualDoorIds } from "@shared/doorMix";
 import { posIdsForCounter } from "@shared/scheme";
+import { overviewMonthError } from "@shared/commission";
 import { previousMonths } from "@shared/hkTime";
 
 async function actor(req: Request) {
@@ -508,6 +510,18 @@ export function registerCommissionRoutes(app: Express) {
         brands: brandRows,
       }, user.id);
       res.json({ ok: true, belowMinimum, poolNegative: preview.built.poolNegative });
+    } catch (err) { fail(res, err); }
+  });
+
+  app.get("/api/commission/targets/overview", async (req, res) => {
+    const user = await actor(req);
+    if (!user) return res.status(401).json({ status: 401, error: "Not authenticated" });
+    if (!canSetTargets(user.role)) return deny(res);
+    const month = String(req.query.month || "");
+    const monthError = overviewMonthError(month);
+    if (monthError) return res.status(400).json({ status: 400, error: monthError });
+    try {
+      res.json(await targetsOverview(month, historyMonthsFrom(month, req.query)));
     } catch (err) { fail(res, err); }
   });
 

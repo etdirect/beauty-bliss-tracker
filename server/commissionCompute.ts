@@ -3,6 +3,7 @@ import { commissionRepo, type SchemeCounter } from "./commissionRepo";
 import {
   applyBrandAmount,
   buildTargets,
+  storeTargetBoard,
   calculateMonth,
   dutyAwareProjection,
   median,
@@ -315,6 +316,36 @@ export async function targetPreview(counter: SchemeCounter, month: string, input
     manualAmounts[b.brandId] = b.manualAmount;
   }
   return { ref, starting, built, saved, prev, allAdj, nonPriority, step, brandAdjustments, manualAmounts, lastMonth: prevMonth ?? null, lastMonthSales, lastMonthBasis };
+}
+
+export async function targetsOverview(month: string, historyMonths: string[]) {
+  const counters = (await activeCounters()).slice().sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
+  const stores = new Array<Awaited<ReturnType<typeof oneStore>>>(counters.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < counters.length) {
+      const index = next;
+      next += 1;
+      stores[index] = await oneStore(counters[index], month, historyMonths);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, counters.length) }, () => worker()));
+  return { month, stores };
+}
+
+async function oneStore(counter: SchemeCounter, month: string, historyMonths: string[]) {
+  const preview = await targetPreview(counter, month, { historyMonths });
+  const board = storeTargetBoard({
+    savedStatus: preview.saved?.status ?? null,
+    counterMedian: preview.ref.counterMedian,
+    counterStarting: preview.starting,
+    allAdj: preview.allAdj,
+    rows: preview.ref.rows,
+    builtBrands: preview.built.brands,
+    brandAdjustments: preview.brandAdjustments,
+    manualAmounts: preview.manualAmounts,
+  });
+  return { counterId: counter.id, code: counter.code, name: counter.name, ...board };
 }
 
 export async function projectionFor(opts: {

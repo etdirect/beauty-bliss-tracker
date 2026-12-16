@@ -18,7 +18,9 @@ import {
   partTimerDayParts,
   provisionalAmount,
   reconciliationGap,
+  overviewMonthError,
   stepStartingTarget,
+  storeTargetBoard,
   type DutyStatus,
 } from "./commission";
 import { monthDates } from "./hkTime";
@@ -542,6 +544,67 @@ describe("section 8.6 targets and access", () => {
     expect(added).toHaveLength(3);
     expect(added.find(row => row.brandId === "talika")).toMatchObject({ finalTarget: 4000, manualAmount: 4000, startingTarget: 3500 });
     expect(added.filter(row => row.brandId !== "talika")).toEqual(before);
+  });
+
+  it("builds a store board with confirmed priority and other brands", () => {
+    const board = storeTargetBoard({
+      savedStatus: "published",
+      counterMedian: 80000,
+      counterStarting: 90000,
+      allAdj: 1.1,
+      rows: [
+        { brandId: "adopt", name: "Adopt", priority: true, median: 20000 },
+        { brandId: "phyto", name: "Phyto", priority: false, median: 5000 },
+      ],
+      builtBrands: [{ brandId: "adopt", startingTarget: 10000 }],
+      brandAdjustments: { adopt: 1.2, phyto: 1 },
+      manualAmounts: { phyto: 4000 },
+    });
+    expect(board.confirmed).toBe(true);
+    expect(board.saved).toBe(true);
+    expect(board.median).toBe(80000);
+    expect(board.starting).toBe(90000);
+    expect(board.priority).toEqual([
+      { brandId: "adopt", name: "Adopt", priority: true, median: 20000, starting: 10000, final: 13200 },
+    ]);
+    expect(board.other).toEqual([
+      { brandId: "phyto", name: "Phyto", priority: false, median: 5000, starting: 5000, final: 4000 },
+    ]);
+    expect(board.final).toBe(17200);
+  });
+
+  it("treats a missing or draft target as unconfirmed", () => {
+    const draft = storeTargetBoard({
+      savedStatus: "draft",
+      counterMedian: 1,
+      counterStarting: 2,
+      allAdj: 1,
+      rows: [],
+      builtBrands: [],
+      brandAdjustments: {},
+      manualAmounts: {},
+    });
+    expect(draft.confirmed).toBe(false);
+    expect(draft.saved).toBe(true);
+    const unset = storeTargetBoard({
+      savedStatus: null,
+      counterMedian: 1,
+      counterStarting: 2,
+      allAdj: 1,
+      rows: [],
+      builtBrands: [],
+      brandAdjustments: {},
+      manualAmounts: {},
+    });
+    expect(unset.confirmed).toBe(false);
+    expect(unset.saved).toBe(false);
+  });
+
+  it("rejects an overview month that is not YYYY-MM", () => {
+    expect(overviewMonthError("")).toBe("Choose a month.");
+    expect(overviewMonthError("2026-13")).toBe("Choose a month.");
+    expect(overviewMonthError(undefined)).toBe("Choose a month.");
+    expect(overviewMonthError("2026-12")).toBeNull();
   });
 
   it("steps FW and LP a third of the way for each of three months", () => {

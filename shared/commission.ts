@@ -352,6 +352,66 @@ export function buildTargets(opts: {
   };
 }
 
+export interface StoreBrandFigure {
+  brandId: string;
+  name: string;
+  priority: boolean;
+  median: number;
+  starting: number;
+  final: number;
+}
+
+/** One store's targets, split into priority and other brands, for the all-stores table. */
+export interface StoreTargetBoard {
+  confirmed: boolean;
+  saved: boolean;
+  median: number;
+  starting: number;
+  final: number;
+  priority: StoreBrandFigure[];
+  other: StoreBrandFigure[];
+}
+
+export function overviewMonthError(month: unknown): string | null {
+  if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return "Choose a month.";
+  return null;
+}
+
+/** Figures for one store. A typed amount wins. Otherwise final = starting × all-brand multiplier × brand multiplier. */
+export function storeTargetBoard(input: {
+  savedStatus: "draft" | "published" | null;
+  counterMedian: number;
+  counterStarting: number;
+  allAdj: number;
+  rows: { brandId: string; name: string; priority: boolean; median: number }[];
+  builtBrands: { brandId: string; startingTarget: number }[];
+  brandAdjustments: Record<string, number>;
+  manualAmounts: Record<string, number | null | undefined>;
+}): StoreTargetBoard {
+  const allAdj = Number.isFinite(input.allAdj) ? input.allAdj : 1;
+  const figures = input.rows.map(row => {
+    const manual = input.manualAmounts[row.brandId];
+    const hasManual = manual != null && !Number.isNaN(Number(manual));
+    const built = input.builtBrands.find(brand => brand.brandId === row.brandId);
+    const starting = row.priority ? (built?.startingTarget ?? 0) : row.median;
+    const multiplier = Number(input.brandAdjustments[row.brandId]);
+    const brandMul = Number.isFinite(multiplier) ? multiplier : 1;
+    const final = hasManual ? Number(manual) : starting * allAdj * brandMul;
+    return { brandId: row.brandId, name: row.name, priority: row.priority, median: row.median, starting, final };
+  });
+  const priority = figures.filter(row => row.priority);
+  const other = figures.filter(row => !row.priority);
+  return {
+    confirmed: input.savedStatus === "published",
+    saved: input.savedStatus != null,
+    median: input.counterMedian,
+    starting: input.counterStarting,
+    final: figures.reduce((sum, row) => sum + row.final, 0),
+    priority,
+    other,
+  };
+}
+
 export function nextTierInfo(
   counted: number,
   tiers: TierSlice[],

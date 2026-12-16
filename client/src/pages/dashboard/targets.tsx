@@ -10,6 +10,119 @@ import { formatHk, hkMonth, previousMonths } from "@shared/hkTime";
 import { median } from "@shared/commission";
 import { ControlCard, Field, OfficeHeader, OfficePage, Stat, StatGrid, StickyActions, touchControl } from "@/components/office/page-shell";
 
+type OverviewBrand = { brandId: string; name: string; final: number };
+type OverviewStore = {
+  counterId: string;
+  code: string;
+  name: string;
+  confirmed: boolean;
+  saved: boolean;
+  median: number;
+  starting: number;
+  final: number;
+  priority: OverviewBrand[];
+  other: OverviewBrand[];
+};
+
+function brandColumns(stores: OverviewStore[], key: "priority" | "other") {
+  const names = new Map<string, string>();
+  for (const store of stores) {
+    for (const brand of store[key]) names.set(brand.brandId, brand.name);
+  }
+  return Array.from(names, ([brandId, name]) => ({ brandId, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function confirmClass(confirmed: boolean) {
+  return confirmed
+    ? "bg-emerald-100 text-emerald-950 dark:bg-emerald-400/25 dark:text-emerald-50"
+    : "bg-amber-100 text-amber-950 dark:bg-amber-400/25 dark:text-amber-50";
+}
+
+function statusLabel(store: OverviewStore) {
+  if (store.confirmed) return "Confirmed";
+  if (store.saved) return "Draft";
+  return "Not set";
+}
+
+function AllStoresBoard({ stores, onOpen }: { stores: OverviewStore[]; onOpen: (counterId: string) => void }) {
+  const priority = brandColumns(stores, "priority");
+  const other = brandColumns(stores, "other");
+  const amount = (list: OverviewBrand[], brandId: string) => list.find(brand => brand.brandId === brandId)?.final;
+  const sumBrand = (key: "priority" | "other", brandId: string) => stores.reduce((sum, store) => sum + (amount(store[key], brandId) ?? 0), 0);
+  const groups = [
+    { title: "Priority brands", brands: priority, key: "priority" as const },
+    { title: "Non-priority brands", brands: other, key: "other" as const },
+  ];
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border/80">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50">
+          <tr>
+            <th rowSpan={2} className="sticky left-0 z-10 bg-muted/50 text-left p-2">Store</th>
+            <th rowSpan={2} className="text-left p-2">Status</th>
+            <th rowSpan={2} className="text-right p-2">Median</th>
+            <th rowSpan={2} className="text-right p-2">Starting target</th>
+            {groups.map(group => (
+              <th key={group.title} colSpan={Math.max(1, group.brands.length)} className="text-center p-2 border-l">{group.title}</th>
+            ))}
+            <th rowSpan={2} className="text-right p-2 border-l">Store total</th>
+          </tr>
+          <tr>
+            {groups.map(group => group.brands.length === 0
+              ? <th key={group.title} className="text-right p-2 border-l text-muted-foreground font-normal">None</th>
+              : group.brands.map((brand, index) => (
+                <th key={brand.brandId} className={`text-right p-2 whitespace-nowrap ${index === 0 ? "border-l" : ""}`}>{brand.name}</th>
+              )))}
+          </tr>
+        </thead>
+        <tbody>
+          {stores.map(store => (
+            <tr key={store.counterId} className="border-t">
+              <td className="sticky left-0 z-10 bg-card p-2">
+                <button type="button" className="text-left font-medium underline-offset-2 hover:underline" onClick={() => onOpen(store.counterId)}>
+                  {store.name}
+                </button>
+                <div className="text-xs text-muted-foreground">{store.code}</div>
+              </td>
+              <td className="p-2">
+                <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${confirmClass(store.confirmed)}`}>{statusLabel(store)}</span>
+              </td>
+              <td className="p-2 text-right tabular-nums">{formatHk(store.median)}</td>
+              <td className="p-2 text-right tabular-nums">{formatHk(store.starting)}</td>
+              {groups.map(group => group.brands.length === 0
+                ? <td key={group.title} className="p-2 border-l text-muted-foreground">—</td>
+                : group.brands.map((brand, index) => {
+                  const value = amount(store[group.key], brand.brandId);
+                  const edge = index === 0 ? "border-l" : "";
+                  if (value == null) return <td key={brand.brandId} className={`p-2 text-right text-muted-foreground ${edge}`}>—</td>;
+                  return <td key={brand.brandId} className={`p-2 text-right tabular-nums ${edge} ${confirmClass(store.confirmed)}`}>{formatHk(value)}</td>;
+                }))}
+              <td className={`p-2 text-right tabular-nums border-l font-medium ${confirmClass(store.confirmed)}`}>{formatHk(store.final)}</td>
+            </tr>
+          ))}
+          {stores.length === 0 && (
+            <tr><td colSpan={6} className="p-2 text-muted-foreground">No stores yet.</td></tr>
+          )}
+          {stores.length > 0 && (
+            <tr className="border-t bg-muted/30 font-semibold">
+              <td className="sticky left-0 z-10 bg-muted/30 p-2">All stores</td>
+              <td />
+              <td />
+              <td className="p-2 text-right tabular-nums">{formatHk(stores.reduce((sum, store) => sum + store.starting, 0))}</td>
+              {groups.map(group => group.brands.length === 0
+                ? <td key={group.title} className="border-l" />
+                : group.brands.map((brand, index) => (
+                  <td key={brand.brandId} className={`p-2 text-right tabular-nums ${index === 0 ? "border-l" : ""}`}>{formatHk(sumBrand(group.key, brand.brandId))}</td>
+                )))}
+              <td className="p-2 text-right tabular-nums border-l">{formatHk(stores.reduce((sum, store) => sum + store.final, 0))}</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function brandFinal(starting: number, allMultiplier: number, multiplier: string, amount: string) {
   if (amount.trim() !== "" && !Number.isNaN(Number(amount))) return Number(amount);
   const brandMul = Number(multiplier);
@@ -129,6 +242,7 @@ export default function TargetsPage() {
     },
     onSuccess: (body: any) => {
       queryClient.invalidateQueries({ queryKey: ["commission-targets"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-targets-overview"] });
       toast({ title: body?.belowMinimum ? "Saved. The counter target is below the minimum." : "Targets saved" });
     },
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
@@ -181,6 +295,7 @@ export default function TargetsPage() {
     },
     onSuccess: (body: any) => {
       queryClient.invalidateQueries({ queryKey: ["commission-targets"] });
+      queryClient.invalidateQueries({ queryKey: ["commission-targets-overview"] });
       queryClient.invalidateQueries({ queryKey: ["commission-targets-by-brand"] });
       const skipped = (body?.skipped ?? []).map((row: any) => row.name).filter(Boolean);
       toast({
@@ -261,6 +376,27 @@ export default function TargetsPage() {
       })()}
     </>
   );
+
+  const { data: overview, isFetching: overviewLoading, isError: overviewError } = useQuery<{ stores: OverviewStore[] }>({
+    queryKey: ["commission-targets-overview", month, historyMonths.join(",")],
+    queryFn: async () => {
+      const params = new URLSearchParams({ month, months: monthCount });
+      if (fromMonth && toMonth) {
+        params.set("from", fromMonth);
+        params.set("to", toMonth);
+      }
+      const res = await fetch(`/api/commission/targets/overview?${params}`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+  });
+
+  const openStore = (id: string) => {
+    const door = reportDoors.find((item: any) => item.counterId === id);
+    if (door) setDoorKey(`${door.channel}|${door.siteCode}`);
+    setCounterId(id);
+    document.getElementById("store-target-editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const readyStores = typedStores();
 
@@ -383,6 +519,22 @@ export default function TargetsPage() {
         )}
       </ControlCard>
 
+      <section className="space-y-3">
+        <OfficeHeader
+          level={3}
+          title="Every store"
+          description="Green numbers are confirmed. Amber numbers are not confirmed yet. Click a store name to edit it below. Median is recent sales. Starting target is the floor this store begins from."
+        />
+        <div className="flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+          <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-emerald-100 dark:bg-emerald-400/40" /> Confirmed</span>
+          <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-amber-100 dark:bg-amber-400/40" /> Draft or not set</span>
+        </div>
+        {overviewLoading && !overview && <p className="text-sm text-muted-foreground">Loading every store…</p>}
+        {overviewError && <p className="text-sm text-amber-700">The store table could not be loaded.</p>}
+        {overview && <AllStoresBoard stores={overview.stores ?? []} onOpen={openStore} />}
+      </section>
+
+      <div id="store-target-editor" className="scroll-mt-4 space-y-4">
       {data?.ref && (
         <>
           <StatGrid>
@@ -434,6 +586,7 @@ export default function TargetsPage() {
         <Button className="h-11 sm:h-9" variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending}>Save draft</Button>
         <Button className="h-11 sm:h-9" onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative}>Publish</Button>
       </StickyActions>
+      </div>
 
       <div className="space-y-3 border-t pt-4">
         <OfficeHeader
