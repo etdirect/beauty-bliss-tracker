@@ -113,6 +113,42 @@ export function shareForDay(status: DutyStatus, runLength: number, threshold = 4
   return shareForGroup(leaveGroup(status), runLength, threshold);
 }
 
+export interface DutyRosterDay {
+  posId?: string | null;
+  status: string;
+  regularUserId: string | null;
+  partTimeUserId: string | null;
+  partTimeUserId2?: string | null;
+}
+
+/**
+ * Full-time days are days marked Worked for a full-time BA.
+ * A rest or leave day stays on her name, but the part-timer who covers it
+ * is the person who actually worked, so that day counts as part-time.
+ * Two part-timers splitting one day still count as one day.
+ */
+export function countDutyRoster(
+  days: DutyRosterDay[],
+  isFullTime: (userId: string) => boolean,
+  isPartTimeRegular: (userId: string) => boolean,
+  doorPosId?: string | null,
+): { fullTimeDays: number; partTimeDays: number } {
+  let fullTimeDays = 0;
+  let partTimeDays = 0;
+  for (const day of days) {
+    if (doorPosId && day.posId !== doorPosId) continue;
+    const worked = day.status === "WORKED";
+    if (worked && day.regularUserId && isFullTime(day.regularUserId)) {
+      fullTimeDays += 1;
+      continue;
+    }
+    const covered = !worked && day.status !== "" && !!(day.partTimeUserId || day.partTimeUserId2);
+    const workedByPartTimer = worked && !!day.regularUserId && isPartTimeRegular(day.regularUserId);
+    if (covered || workedByPartTimer) partTimeDays += 1;
+  }
+  return { fullTimeDays, partTimeDays };
+}
+
 export interface DutyDayInput {
   date: string;
   status: DutyStatus;

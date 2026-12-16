@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { countDutyRoster } from "@shared/commission";
 import { hkMonth, monthDates } from "@shared/hkTime";
 import { counterLabel, matchPos, type PosLike } from "@shared/scheme";
 import { ControlCard, Field, OfficeHeader, OfficePage, StickyActions, touchControl } from "@/components/office/page-shell";
@@ -388,11 +389,17 @@ export default function DutyPage() {
     }));
   };
 
-  const fullTimeDays = weeks.filter(d => (multi ? d.posId === selectedDoor?.posId : true) && d.regularUserId && (baById.get(d.regularUserId)?.canViewHistory || d.regularUserId === stationedId)).length;
-  const partTimeDays = days.filter(d => {
-    const person = d.regularUserId ? baById.get(d.regularUserId) : null;
+  const isFullTimeUser = (userId: string) => userId === stationedId || !!baById.get(userId)?.canViewHistory;
+  const isPartTimeRegular = (userId: string) => {
+    const person = baById.get(userId);
     return !!person && !person.canViewHistory;
-  }).length;
+  };
+  const { fullTimeDays, partTimeDays } = countDutyRoster(
+    weeks,
+    isFullTimeUser,
+    isPartTimeRegular,
+    multi ? selectedDoor?.posId : null,
+  );
 
   const stationedName = data?.stationedName || (counter?.stationedName as string | undefined) || bas.find(p => p.id === stationedId)?.name;
   const serverKnowsShop = !!data && Array.isArray(data.shopLabels);

@@ -12,6 +12,7 @@ import {
   median,
   monthlyCommission,
   overallAchievement,
+  countDutyRoster,
   coverCommissionWeight,
   partTimerDayCost,
   partTimerDayParts,
@@ -131,6 +132,72 @@ describe("section 8.1 spec cases", () => {
     ]);
     cent(overall, 0.85);
     cent(overallAchievement([{ target: 100, actual: 0 }]), 0);
+  });
+});
+
+describe("duty roster day counts", () => {
+  const isFullTime = (id: string) => id === "dagan";
+  const isPartTimeRegular = (id: string) => id === "part-regular";
+  const worked = (n: number) => Array.from({ length: n }, (_, i) => ({
+    date: `2026-12-${String(i + 2).padStart(2, "0")}`,
+    posId: "festival-walk",
+    status: "WORKED",
+    regularUserId: "dagan",
+    partTimeUserId: null,
+  }));
+
+  it("counts a rest day covered by a part-timer as part-time, not full-time", () => {
+    const days = [
+      {
+        date: "2026-12-01",
+        posId: "festival-walk",
+        status: "REST",
+        regularUserId: "dagan",
+        partTimeUserId: "annie",
+        coverHours: 8,
+      },
+      ...worked(30),
+    ];
+    expect(countDutyRoster(days, isFullTime, isPartTimeRegular)).toEqual({
+      fullTimeDays: 30,
+      partTimeDays: 1,
+    });
+  });
+
+  it("counts two part-timers splitting one rest day as one part-time day", () => {
+    expect(countDutyRoster([{
+      status: "REST",
+      regularUserId: "dagan",
+      partTimeUserId: "annie",
+      partTimeUserId2: "mei",
+    }], isFullTime, isPartTimeRegular)).toEqual({ fullTimeDays: 0, partTimeDays: 1 });
+  });
+
+  it("leaves a rest day with no cover in neither total", () => {
+    expect(countDutyRoster([{
+      status: "ANNUAL_LEAVE",
+      regularUserId: "dagan",
+      partTimeUserId: null,
+    }], isFullTime, isPartTimeRegular)).toEqual({ fullTimeDays: 0, partTimeDays: 0 });
+  });
+
+  it("counts a worked day assigned to a part-time BA as part-time", () => {
+    expect(countDutyRoster([{
+      status: "WORKED",
+      regularUserId: "part-regular",
+      partTimeUserId: null,
+    }], isFullTime, isPartTimeRegular)).toEqual({ fullTimeDays: 0, partTimeDays: 1 });
+  });
+
+  it("counts only the selected door", () => {
+    const days = [
+      { posId: "festival-walk", status: "WORKED", regularUserId: "dagan", partTimeUserId: null },
+      { posId: "other-door", status: "REST", regularUserId: "dagan", partTimeUserId: "annie" },
+    ];
+    expect(countDutyRoster(days, isFullTime, isPartTimeRegular, "festival-walk")).toEqual({
+      fullTimeDays: 1,
+      partTimeDays: 0,
+    });
   });
 });
 
