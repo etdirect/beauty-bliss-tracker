@@ -355,6 +355,7 @@ export function buildTargets(opts: {
 export interface StoreBrandFigure {
   brandId: string;
   name: string;
+  initials: string;
   priority: boolean;
   median: number;
   starting: number;
@@ -383,10 +384,11 @@ export function storeTargetBoard(input: {
   counterMedian: number;
   counterStarting: number;
   allAdj: number;
-  rows: { brandId: string; name: string; priority: boolean; median: number }[];
+  rows: { brandId: string; name: string; initials?: string; priority: boolean; median: number }[];
   builtBrands: { brandId: string; startingTarget: number }[];
   brandAdjustments: Record<string, number>;
   manualAmounts: Record<string, number | null | undefined>;
+  savedFinals?: Record<string, number | null | undefined>;
 }): StoreTargetBoard {
   const allAdj = Number.isFinite(input.allAdj) ? input.allAdj : 1;
   const figures = input.rows.map(row => {
@@ -396,8 +398,11 @@ export function storeTargetBoard(input: {
     const starting = row.priority ? (built?.startingTarget ?? 0) : row.median;
     const multiplier = Number(input.brandAdjustments[row.brandId]);
     const brandMul = Number.isFinite(multiplier) ? multiplier : 1;
-    const final = hasManual ? Number(manual) : starting * allAdj * brandMul;
-    return { brandId: row.brandId, name: row.name, priority: row.priority, median: row.median, starting, final };
+    const stored = input.savedFinals?.[row.brandId];
+    const final = stored != null && Number.isFinite(Number(stored))
+      ? Number(stored)
+      : (hasManual ? Number(manual) : starting * allAdj * brandMul);
+    return { brandId: row.brandId, name: row.name, initials: row.initials || row.name, priority: row.priority, median: row.median, starting, final };
   });
   const priority = figures.filter(row => row.priority);
   const other = figures.filter(row => !row.priority);

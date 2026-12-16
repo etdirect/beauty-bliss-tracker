@@ -10,11 +10,12 @@ import { formatHk, hkMonth, previousMonths } from "@shared/hkTime";
 import { median } from "@shared/commission";
 import { ControlCard, Field, OfficeHeader, OfficePage, Stat, StatGrid, StickyActions, touchControl } from "@/components/office/page-shell";
 
-type OverviewBrand = { brandId: string; name: string; final: number };
+type OverviewBrand = { brandId: string; name: string; initials: string; final: number };
 type OverviewStore = {
   counterId: string;
   code: string;
   name: string;
+  channel: string;
   confirmed: boolean;
   saved: boolean;
   median: number;
@@ -25,11 +26,18 @@ type OverviewStore = {
 };
 
 function brandColumns(stores: OverviewStore[], key: "priority" | "other") {
-  const names = new Map<string, string>();
+  const brands = new Map<string, OverviewBrand>();
   for (const store of stores) {
-    for (const brand of store[key]) names.set(brand.brandId, brand.name);
+    for (const brand of store[key]) brands.set(brand.brandId, brand);
   }
-  return Array.from(names, ([brandId, name]) => ({ brandId, name })).sort((a, b) => a.name.localeCompare(b.name));
+  return Array.from(brands.values()).sort((a, b) => (a.initials || a.name).localeCompare(b.initials || b.name));
+}
+
+function storeShort(store: OverviewStore) {
+  const channel = (store.channel || "").toUpperCase();
+  const prefix = channel.startsWith("LOG") ? "LOG" : channel.startsWith("SOG") ? "SOG" : channel.startsWith("AEO") ? "AEO" : channel.slice(0, 3);
+  const shop = store.code === "AEON" ? "KH/SK" : store.code;
+  return `${prefix}-${shop}`;
 }
 
 function confirmClass(confirmed: boolean) {
@@ -62,16 +70,16 @@ function AllStoresBoard({ stores, onOpen }: { stores: OverviewStore[]; onOpen: (
             <th rowSpan={2} className="text-left p-2">Status</th>
             <th rowSpan={2} className="text-right p-2">Median</th>
             <th rowSpan={2} className="text-right p-2">Starting target</th>
+            <th rowSpan={2} className="text-right p-2 border-l">Store target</th>
             {groups.map(group => (
               <th key={group.title} colSpan={Math.max(1, group.brands.length)} className="text-center p-2 border-l">{group.title}</th>
             ))}
-            <th rowSpan={2} className="text-right p-2 border-l">Store total</th>
           </tr>
           <tr>
             {groups.map(group => group.brands.length === 0
               ? <th key={group.title} className="text-right p-2 border-l text-muted-foreground font-normal">None</th>
               : group.brands.map((brand, index) => (
-                <th key={brand.brandId} className={`text-right p-2 whitespace-nowrap ${index === 0 ? "border-l" : ""}`}>{brand.name}</th>
+                <th key={brand.brandId} title={brand.name} className={`text-right p-2 whitespace-nowrap ${index === 0 ? "border-l" : ""}`}>{brand.initials || brand.name}</th>
               )))}
           </tr>
         </thead>
@@ -79,16 +87,16 @@ function AllStoresBoard({ stores, onOpen }: { stores: OverviewStore[]; onOpen: (
           {stores.map(store => (
             <tr key={store.counterId} className="border-t">
               <td className="sticky left-0 z-10 bg-card p-2">
-                <button type="button" className="text-left font-medium underline-offset-2 hover:underline" onClick={() => onOpen(store.counterId)}>
-                  {store.name}
+                <button type="button" title={store.name} className="text-left font-medium underline-offset-2 hover:underline" onClick={() => onOpen(store.counterId)}>
+                  {storeShort(store)}
                 </button>
-                <div className="text-xs text-muted-foreground">{store.code}</div>
               </td>
               <td className="p-2">
                 <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${confirmClass(store.confirmed)}`}>{statusLabel(store)}</span>
               </td>
               <td className="p-2 text-right tabular-nums">{formatHk(store.median)}</td>
               <td className="p-2 text-right tabular-nums">{formatHk(store.starting)}</td>
+              <td className={`p-2 text-right tabular-nums border-l font-medium ${confirmClass(store.confirmed)}`}>{formatHk(store.final)}</td>
               {groups.map(group => group.brands.length === 0
                 ? <td key={group.title} className="p-2 border-l text-muted-foreground">—</td>
                 : group.brands.map((brand, index) => {
@@ -97,7 +105,6 @@ function AllStoresBoard({ stores, onOpen }: { stores: OverviewStore[]; onOpen: (
                   if (value == null) return <td key={brand.brandId} className={`p-2 text-right text-muted-foreground ${edge}`}>—</td>;
                   return <td key={brand.brandId} className={`p-2 text-right tabular-nums ${edge} ${confirmClass(store.confirmed)}`}>{formatHk(value)}</td>;
                 }))}
-              <td className={`p-2 text-right tabular-nums border-l font-medium ${confirmClass(store.confirmed)}`}>{formatHk(store.final)}</td>
             </tr>
           ))}
           {stores.length === 0 && (
@@ -109,12 +116,12 @@ function AllStoresBoard({ stores, onOpen }: { stores: OverviewStore[]; onOpen: (
               <td />
               <td />
               <td className="p-2 text-right tabular-nums">{formatHk(stores.reduce((sum, store) => sum + store.starting, 0))}</td>
+              <td className="p-2 text-right tabular-nums border-l">{formatHk(stores.reduce((sum, store) => sum + store.final, 0))}</td>
               {groups.map(group => group.brands.length === 0
                 ? <td key={group.title} className="border-l" />
                 : group.brands.map((brand, index) => (
                   <td key={brand.brandId} className={`p-2 text-right tabular-nums ${index === 0 ? "border-l" : ""}`}>{formatHk(sumBrand(group.key, brand.brandId))}</td>
                 )))}
-              <td className="p-2 text-right tabular-nums border-l">{formatHk(stores.reduce((sum, store) => sum + store.final, 0))}</td>
             </tr>
           )}
         </tbody>
@@ -140,6 +147,7 @@ export default function TargetsPage() {
   const [allAdj, setAllAdj] = useState("1");
   const [brandAdj, setBrandAdj] = useState<Record<string, string>>({});
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [seededKey, setSeededKey] = useState("");
   const [doorKey, setDoorKey] = useState("");
   const [brandId, setBrandId] = useState("");
   const [doorAmounts, setDoorAmounts] = useState<Record<string, string>>({});
@@ -208,7 +216,8 @@ export default function TargetsPage() {
     }
     setBrandAdj(nextAdj);
     setAmounts(nextAmt);
-  }, [data]);
+    setSeededKey(`${month}|${activeId}`);
+  }, [data, month, activeId]);
 
   const rows = data?.ref?.rows ?? [];
   const priorityRows = rows.filter((r: any) => r.priority);
@@ -519,21 +528,6 @@ export default function TargetsPage() {
         )}
       </ControlCard>
 
-      <section className="space-y-3">
-        <OfficeHeader
-          level={3}
-          title="Every store"
-          description="Green numbers are confirmed. Amber numbers are not confirmed yet. Click a store name to edit it below. Median is recent sales. Starting target is the floor this store begins from."
-        />
-        <div className="flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-          <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-emerald-100 dark:bg-emerald-400/40" /> Confirmed</span>
-          <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-amber-100 dark:bg-amber-400/40" /> Draft or not set</span>
-        </div>
-        {overviewLoading && !overview && <p className="text-sm text-muted-foreground">Loading every store…</p>}
-        {overviewError && <p className="text-sm text-amber-700">The store table could not be loaded.</p>}
-        {overview && <AllStoresBoard stores={overview.stores ?? []} onOpen={openStore} />}
-      </section>
-
       <div id="store-target-editor" className="scroll-mt-4 space-y-4">
       {data?.ref && (
         <>
@@ -583,10 +577,25 @@ export default function TargetsPage() {
         </table>
       </div>
       <StickyActions>
-        <Button className="h-11 sm:h-9" variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending}>Save draft</Button>
-        <Button className="h-11 sm:h-9" onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative}>Publish</Button>
+        <Button className="h-11 sm:h-9" variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending || seededKey !== `${month}|${activeId}`}>Save draft</Button>
+        <Button className="h-11 sm:h-9" onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative || seededKey !== `${month}|${activeId}`}>Publish</Button>
       </StickyActions>
       </div>
+
+      <section className="space-y-3">
+        <OfficeHeader
+          level={3}
+          title="Every store"
+          description="Green numbers are confirmed. Amber numbers are not confirmed yet. Click a store code to edit it in the table above. Median is recent sales. Starting target is the floor this store begins from."
+        />
+        <div className="flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+          <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-emerald-100 dark:bg-emerald-400/40" /> Confirmed</span>
+          <span className="inline-flex items-center gap-2"><span className="inline-block h-3 w-6 rounded-sm bg-amber-100 dark:bg-amber-400/40" /> Draft or not set</span>
+        </div>
+        {overviewLoading && !overview && <p className="text-sm text-muted-foreground">Loading every store…</p>}
+        {overviewError && <p className="text-sm text-amber-700">The store table could not be loaded.</p>}
+        {overview && <AllStoresBoard stores={overview.stores ?? []} onOpen={openStore} />}
+      </section>
 
       <div className="space-y-3 border-t pt-4">
         <OfficeHeader

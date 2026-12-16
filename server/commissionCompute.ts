@@ -20,7 +20,7 @@ import {
 } from "@shared/commission";
 import { daysInMonth, hkToday, monthEnd, monthStart, previousMonths } from "@shared/hkTime";
 import { resolveCounterShops } from "@shared/doorMix";
-import { brandMatchesReportCode, channelKey, posIdsForCounter } from "@shared/scheme";
+import { brandInitialSlots, brandMatchesReportCode, channelKey, posIdsForCounter } from "@shared/scheme";
 import {
   attachStaff,
   combineUploads,
@@ -311,41 +311,46 @@ export async function targetPreview(counter: SchemeCounter, month: string, input
   }
   const brandAdjustments: Record<string, number> = {};
   const manualAmounts: Record<string, number | null> = {};
+  const savedFinals: Record<string, number> = {};
   for (const b of savedBrands) {
     brandAdjustments[b.brandId] = b.brandAdjustment;
     manualAmounts[b.brandId] = b.manualAmount;
+    savedFinals[b.brandId] = b.finalTarget;
   }
-  return { ref, starting, built, saved, prev, allAdj, nonPriority, step, brandAdjustments, manualAmounts, lastMonth: prevMonth ?? null, lastMonthSales, lastMonthBasis };
+  return { ref, starting, built, saved, prev, allAdj, nonPriority, step, brandAdjustments, manualAmounts, savedFinals, lastMonth: prevMonth ?? null, lastMonthSales, lastMonthBasis };
 }
 
 export async function targetsOverview(month: string, historyMonths: string[]) {
   const counters = (await activeCounters()).slice().sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
+  const brands = await storage.getBrands();
+  const initials = new Map(brands.map(brand => [brand.id, brandInitialSlots(brand.initials)[0] || brand.name]));
   const stores = new Array<Awaited<ReturnType<typeof oneStore>>>(counters.length);
   let next = 0;
   const worker = async () => {
     while (next < counters.length) {
       const index = next;
       next += 1;
-      stores[index] = await oneStore(counters[index], month, historyMonths);
+      stores[index] = await oneStore(counters[index], month, historyMonths, initials);
     }
   };
   await Promise.all(Array.from({ length: Math.min(3, counters.length) }, () => worker()));
   return { month, stores };
 }
 
-async function oneStore(counter: SchemeCounter, month: string, historyMonths: string[]) {
+async function oneStore(counter: SchemeCounter, month: string, historyMonths: string[], initials: Map<string, string>) {
   const preview = await targetPreview(counter, month, { historyMonths });
   const board = storeTargetBoard({
     savedStatus: preview.saved?.status ?? null,
     counterMedian: preview.ref.counterMedian,
     counterStarting: preview.starting,
     allAdj: preview.allAdj,
-    rows: preview.ref.rows,
+    rows: preview.ref.rows.map(row => ({ ...row, initials: initials.get(row.brandId) || row.name })),
     builtBrands: preview.built.brands,
     brandAdjustments: preview.brandAdjustments,
     manualAmounts: preview.manualAmounts,
+    savedFinals: preview.saved ? preview.savedFinals : undefined,
   });
-  return { counterId: counter.id, code: counter.code, name: counter.name, ...board };
+  return { counterId: counter.id, code: counter.code, name: counter.name, channel: counter.channel, ...board };
 }
 
 export async function projectionFor(opts: {

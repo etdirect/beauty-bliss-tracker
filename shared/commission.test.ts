@@ -565,12 +565,25 @@ describe("section 8.6 targets and access", () => {
     expect(board.median).toBe(80000);
     expect(board.starting).toBe(90000);
     expect(board.priority).toEqual([
-      { brandId: "adopt", name: "Adopt", priority: true, median: 20000, starting: 10000, final: 13200 },
+      { brandId: "adopt", name: "Adopt", initials: "Adopt", priority: true, median: 20000, starting: 10000, final: 13200 },
     ]);
     expect(board.other).toEqual([
-      { brandId: "phyto", name: "Phyto", priority: false, median: 5000, starting: 5000, final: 4000 },
+      { brandId: "phyto", name: "Phyto", initials: "Phyto", priority: false, median: 5000, starting: 5000, final: 4000 },
     ]);
     expect(board.final).toBe(17200);
+    const kept = storeTargetBoard({
+      savedStatus: "published",
+      counterMedian: 80000,
+      counterStarting: 90000,
+      allAdj: 1,
+      rows: [{ brandId: "adopt", name: "Adopt", initials: "AD", priority: true, median: 20000 }],
+      builtBrands: [{ brandId: "adopt", startingTarget: 10000 }],
+      brandAdjustments: {},
+      manualAmounts: {},
+      savedFinals: { adopt: 7000 },
+    });
+    expect(kept.priority[0].final).toBe(7000);
+    expect(kept.priority[0].initials).toBe("AD");
   });
 
   it("treats a missing or draft target as unconfirmed", () => {
