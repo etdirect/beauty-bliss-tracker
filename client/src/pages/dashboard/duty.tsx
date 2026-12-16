@@ -555,7 +555,7 @@ export default function DutyPage() {
       </ControlCard>
 
       <div className="overflow-x-auto">
-        <div className="grid min-w-[70rem] grid-cols-7 items-stretch gap-1.5">
+        <div className="grid w-full min-w-[42rem] grid-cols-7 items-stretch gap-1.5">
           {WEEKDAY_LABELS.map(label => (
             <div key={label} className="px-1 pb-1 text-center text-xs font-semibold tracking-wide text-muted-foreground">
               {label}
