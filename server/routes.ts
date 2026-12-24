@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { batchSalesSubmissionSchema, insertCounterSchema, insertBrandSchema, insertPromotionSchema, insertCategorySchema, insertIncentiveSchemeSchema } from "@shared/schema";
 import bcrypt from "bcryptjs";
 import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
+import { registerSchBridgeRoutes } from "./schBridgeRoutes";
 import { commissionRepo } from "./commissionRepo";
 import { monthDoorOwners } from "./commissionCompute";
 import { canOpenSettings, canUseOfficeScreens, deleteUserDecision } from "@shared/access";
@@ -113,6 +114,7 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   registerCommissionRoutes(app);
+  registerSchBridgeRoutes(app);
 
   // === PUBLIC ENDPOINTS (no auth — server-to-server) ===
   app.get("/api/public/pos-locations", async (_req, res) => {
