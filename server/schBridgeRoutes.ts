@@ -1,7 +1,8 @@
 import type { Express, Request, Response } from "express";
 import { monthEnd, monthStart, previousMonths } from "@shared/hkTime";
+import { reportSalesForDoor } from "@shared/dutySales";
 import { brandMatchesReportCode, channelKey } from "@shared/scheme";
-import { commissionRepo } from "./commissionRepo";
+import { commissionRepo, type SchemeCounter } from "./commissionRepo";
 import { monthFigures } from "./commissionCompute";
 import {
   attachStaff,
@@ -10,6 +11,8 @@ import {
   listUploads,
   siteKey,
   type Channel,
+  type ReportDoor,
+  type StoredUpload,
 } from "./channelImport";
 import { storage } from "./storage";
 
@@ -84,6 +87,64 @@ async function storeSales(counterId: string, month: string): Promise<{
   };
 }
 
+const CHANNEL_SORT: Record<string, number> = { AEON: 0, "LOG-ON": 1, SOGO: 2 };
+
+function summaryRow(input: {
+  month: string;
+  counterName: string;
+  channel: string;
+  storeCode: string;
+  netSalesHkd: number;
+  prevMonthSalesHkd: number;
+  targetHkd: number;
+  posFigureHkd: number;
+  hasBa: boolean;
+  notes?: string;
+}) {
+  return {
+    month: input.month,
+    counterName: input.counterName,
+    counter_name: input.counterName,
+    channel: input.channel,
+    storeCode: input.storeCode,
+    netSalesHkd: input.netSalesHkd,
+    net_sales_hkd: input.netSalesHkd,
+    prevMonthSalesHkd: input.prevMonthSalesHkd,
+    prev_month_sales_hkd: input.prevMonthSalesHkd,
+    targetHkd: input.targetHkd,
+    target_hkd: input.targetHkd,
+    posFigureHkd: input.posFigureHkd,
+    pos_figure_hkd: input.posFigureHkd,
+    hasBa: input.hasBa,
+    has_ba: input.hasBa,
+    source: "tracker_bridge",
+    notes: input.notes ?? "",
+  };
+}
+
+function reportDoorLabel(door: ReportDoor): string {
+  if (door.counterName) return door.counterName;
+  const place = [door.initials, door.name].filter(Boolean).join(" ").trim();
+  if (place) return `${schChannel(door.channel)} ${place}`.trim();
+  return `${schChannel(door.channel)} ${door.siteCode}`.trim();
+}
+
+function withNoBaLabel(name: string): string {
+  return /\(no BA\)\s*$/i.test(name) ? name : `${name} (no BA)`;
+}
+
+function coveredByBaCounter(door: ReportDoor, counters: SchemeCounter[]): boolean {
+  if (door.counterId && counters.some((counter) => counter.id === door.counterId)) return true;
+  return counters.some((counter) => {
+    if (channelKey(counter.channel) !== door.channel) return false;
+    return counter.members.some((member) => {
+      if (door.posId && member.posId === door.posId) return true;
+      const shop = (member.shopCode || member.storeCode || "").toUpperCase();
+      return Boolean(shop) && shop === door.initials.toUpperCase();
+    });
+  });
+}
+
 async function counterSummaryRows(month: string) {
   const repo = commissionRepo();
   const counters = (await repo.listCounters()).filter((counter) => counter.isActive);
@@ -92,25 +153,82 @@ async function counterSummaryRows(month: string) {
   for (const counter of counters) {
     const current = await storeSales(counter.id, month);
     const previous = prevMonth ? await storeSales(counter.id, prevMonth) : { netSalesHkd: 0, posFigureHkd: 0, targetHkd: 0 };
-    rows.push({
+    rows.push(summaryRow({
       month,
       counterName: counter.name,
-      counter_name: counter.name,
       channel: schChannel(counter.channel),
       storeCode: counter.code,
       netSalesHkd: current.netSalesHkd,
-      net_sales_hkd: current.netSalesHkd,
       prevMonthSalesHkd: previous.netSalesHkd,
-      prev_month_sales_hkd: previous.netSalesHkd,
       targetHkd: current.targetHkd,
-      target_hkd: current.targetHkd,
       posFigureHkd: current.posFigureHkd,
-      pos_figure_hkd: current.posFigureHkd,
-      source: "tracker_bridge",
-      notes: "",
-    });
+      hasBa: true,
+    }));
   }
-  return rows.sort((a, b) => a.channel.localeCompare(b.channel) || a.counterName.localeCompare(b.counterName));
+
+  const [locations, users, assignments, brands] = await Promise.all([
+    storage.getPosLocations(),
+    storage.getUsers(),
+    storage.getUserPosAssignments(),
+    storage.getBrands(),
+  ]);
+  const uploadsByKey = new Map<string, StoredUpload[]>();
+  const loadUploads = async (channel: Channel, oneMonth: string) => {
+    const key = `${channel}|${oneMonth}`;
+    const cached = uploadsByKey.get(key);
+    if (cached) return cached;
+    const uploads = await listUploads(channel, oneMonth);
+    uploadsByKey.set(key, uploads);
+    return uploads;
+  };
+  const reportTotal = async (channel: Channel, oneMonth: string | undefined, siteCode: string) => {
+    if (!oneMonth) return 0;
+    const uploads = await loadUploads(channel, oneMonth);
+    const combined = combineUploads(channel, oneMonth, uploads);
+    const brandRows = reportSalesForDoor(combined.brandDoors, siteCode, brands, brandMatchesReportCode);
+    return round2(brandRows.reduce((sum, row) => sum + row.amount, 0));
+  };
+
+  const seenDoors = new Set<string>();
+  const monthsToScan = prevMonth ? [month, prevMonth] : [month];
+  for (const channel of CHANNELS) {
+    const found: ReportDoor[] = [];
+    for (const oneMonth of monthsToScan) {
+      const uploads = await loadUploads(channel, oneMonth);
+      for (const door of doorsInReport(channel, oneMonth, uploads)) {
+        const key = `${door.channel}|${door.siteCode}`;
+        if (seenDoors.has(key)) continue;
+        seenDoors.add(key);
+        found.push(door);
+      }
+    }
+    const doors = attachStaff(found, locations, users, assignments, counters, null);
+    for (const door of doors) {
+      if (coveredByBaCounter(door, counters)) continue;
+      const currentSales = await reportTotal(channel, month, door.siteCode);
+      const previousSales = await reportTotal(channel, prevMonth, door.siteCode);
+      const hasBa = door.hasBa;
+      const baseName = reportDoorLabel(door);
+      const counterName = hasBa ? baseName : withNoBaLabel(baseName);
+      rows.push(summaryRow({
+        month,
+        counterName,
+        channel: schChannel(channel),
+        storeCode: door.initials || door.siteCode,
+        netSalesHkd: currentSales,
+        prevMonthSalesHkd: previousSales,
+        targetHkd: 0,
+        posFigureHkd: currentSales,
+        hasBa,
+        notes: hasBa ? "" : "No BA stationed at this door",
+      }));
+    }
+  }
+
+  return rows.sort((a, b) => {
+    const channelDelta = (CHANNEL_SORT[a.channel] ?? 99) - (CHANNEL_SORT[b.channel] ?? 99);
+    return channelDelta || a.counterName.localeCompare(b.counterName);
+  });
 }
 
 async function skuMatrixRows(month: string) {
