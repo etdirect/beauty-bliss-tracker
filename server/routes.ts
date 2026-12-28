@@ -6,9 +6,10 @@ import bcrypt from "bcryptjs";
 import { registerCommissionRoutes, assertRoleChange } from "./commissionRoutes";
 import { registerSchBridgeRoutes } from "./schBridgeRoutes";
 import { commissionRepo } from "./commissionRepo";
-import { monthDoorOwners } from "./commissionCompute";
-import { canOpenSettings, canUseOfficeScreens, deleteUserDecision } from "@shared/access";
+import { monthDoorOwners, reportDoorSales } from "./commissionCompute";
+import { canEditActuals, canOpenSettings, canUseOfficeScreens, deleteUserDecision } from "@shared/access";
 import { brandMatchesReportCode } from "@shared/scheme";
+import { doorSalesQuery } from "@shared/dutySales";
 import { attachStaff, combineUploads, deleteUpload, doorsInReport, listUploadFiles, listUploads, parseUpload, saveUpload, siteKey, type Channel, type UploadKind } from "./channelImport";
 import multer from "multer";
 import * as XLSX from "xlsx";
@@ -292,6 +293,20 @@ export async function registerRoutes(
     const doors = attachStaff(found, locations, users, assignments, counters)
       .sort((a, b) => a.channel.localeCompare(b.channel) || a.initials.localeCompare(b.initials));
     res.json(doors);
+  });
+
+  app.get("/api/channel-reports/door-sales", requireAuth, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || !canEditActuals(user.role)) {
+      return res.status(403).json({ error: "You do not have access to this" });
+    }
+    const parsed = doorSalesQuery(req.query);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    try {
+      res.json(await reportDoorSales(parsed.channel, parsed.month, parsed.siteCode));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "The door sales could not be read." });
+    }
   });
 
   app.get("/api/channel-reports", requireAuth, async (req, res) => {

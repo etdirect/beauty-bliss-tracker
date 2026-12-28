@@ -96,15 +96,30 @@ export default function ActualsPage() {
     },
   });
   const selectedDoor = doors.find(door => `${door.channel}|${door.siteCode}` === doorKey);
+  const reportOnly = !!selectedDoor && !selectedDoor.counterId;
   const counter = counters.find(c => c.id === (selectedDoor?.counterId || counterId)) ?? (doors.length ? undefined : counters[0]);
   const activeId = counter?.id ?? "";
   useEffect(() => { if (!doorKey && !counterId && counters[0] && doors.length === 0) setCounterId(counters[0].id); }, [counters, counterId, doorKey, doors.length]);
 
   const { data } = useQuery<any>({
     queryKey: ["commission-actuals", month, activeId],
-    enabled: !!activeId,
+    enabled: !!activeId && !reportOnly,
     queryFn: async () => {
       const res = await fetch(`/api/commission/actuals?month=${month}&counterId=${activeId}`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+  });
+  const { data: doorSales, isLoading: doorSalesLoading } = useQuery<{ rows: { brandCode: string; brandId: string | null; name: string; qty: number; amount: number }[]; total: number }>({
+    queryKey: ["door-sales", month, selectedDoor?.channel, selectedDoor?.siteCode],
+    enabled: reportOnly && !!selectedDoor,
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        month,
+        channel: selectedDoor!.channel,
+        siteCode: selectedDoor!.siteCode,
+      });
+      const res = await fetch(`/api/channel-reports/door-sales?${params}`, { credentials: "same-origin" });
       if (!res.ok) throw new Error(await res.text());
       return res.json();
     },
@@ -192,6 +207,13 @@ export default function ActualsPage() {
     const amount = raw === undefined || raw.trim() === "" ? (shop.actual ?? 0) : parseActual(raw);
     return sum + (Number.isFinite(amount) ? amount : 0);
   }, 0);
+  const dutyTotal = (posId: string) => rows.reduce((sum: number, row: any) => {
+    const shop = (row.byShop ?? []).find((s: any) => s.posId === posId);
+    if (!shop?.available || shop.onDuty == null) return sum;
+    return sum + (Number(shop.onDuty) || 0);
+  }, 0);
+  const dutyReady = !!data?.dutyReady;
+  const reportRows = doorSales?.rows ?? [];
 
   const amountField = (row: any, shop: any) => (
     <Input
@@ -214,7 +236,7 @@ export default function ActualsPage() {
     <OfficePage>
       <OfficeHeader
         title="Monthly actuals"
-        description="Brands shown are the ones ticked for that shop under Settings, Brand-POS."
+        description="Brands shown are the ones ticked for that shop under Settings, Brand-POS. On duty columns add typed BA sales for days marked Worked at that shop."
       />
       <Tabs defaultValue="enter">
         <ControlCard className="mb-3">
@@ -293,10 +315,61 @@ export default function ActualsPage() {
             </Select>
           </Field>
           {selectedDoor && !selectedDoor.hasBa && (
-            <p className="text-sm text-muted-foreground">No BA is stationed at this door, so it is not used for a brand target. Doors with a BA are marked in the list.</p>
+            <p className="text-sm text-muted-foreground">No BA is stationed at this door, so it is not used for a brand target. Sales from the uploaded report are still shown below.</p>
+          )}
+          {selectedDoor && selectedDoor.counterId && !dutyReady && data && (
+            <p className="text-sm text-muted-foreground">Fill the duty record for this month to see typed sales on the days the BA worked.</p>
           )}
 
-          {rec && (
+          {reportOnly && (
+            <>
+              <div className="space-y-2 md:hidden">
+                {reportRows.map(row => (
+                  <article key={row.brandCode} className="rounded-xl border border-border/80 bg-card p-3 shadow-2xs">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="font-semibold">{row.name}</h3>
+                      <div className="text-sm tabular-nums">{formatHk(row.amount)}</div>
+                    </div>
+                  </article>
+                ))}
+                {reportRows.length > 0 && (
+                  <div className="rounded-xl border bg-muted/40 p-3 text-sm font-semibold">Total {formatHk(doorSales?.total ?? 0)}</div>
+                )}
+                {doorSalesLoading && (
+                  <p className="text-sm text-muted-foreground">Reading sales for this door…</p>
+                )}
+                {!doorSalesLoading && reportRows.length === 0 && (
+                  <p className="text-sm text-muted-foreground">No sales were read for this door in {month}.</p>
+                )}
+              </div>
+              <div className="hidden md:block overflow-x-auto rounded-xl border border-border/80">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/50">
+                    <tr>
+                      <th className="text-left p-2">Brand</th>
+                      <th className="text-right p-2">Report sales</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportRows.map(row => (
+                      <tr key={row.brandCode} className="border-t">
+                        <td className="p-2">{row.name}</td>
+                        <td className="p-2 text-right tabular-nums">{formatHk(row.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t bg-muted/40 font-semibold">
+                      <td className="p-2">Total</td>
+                      <td className="p-2 text-right tabular-nums">{formatActual(doorSales?.total ?? 0)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          )}
+
+          {!reportOnly && rec && (
             <StatGrid>
               <Stat label="Typed sales" value={formatHk(rec.provisional)} />
               <Stat label="Channel total" value={rec.actual == null ? "Not entered" : formatHk(rec.actual)} />
@@ -305,6 +378,8 @@ export default function ActualsPage() {
             </StatGrid>
           )}
 
+          {!reportOnly && (
+          <>
           <div className="space-y-2 md:hidden">
             {rows.map((row: any) => (
               <article key={row.brandId} className="rounded-xl border border-border/80 bg-card p-3 space-y-3 shadow-2xs">
@@ -315,9 +390,14 @@ export default function ActualsPage() {
                 {shops.map((m: any) => {
                   const shop = (row.byShop ?? []).find((s: any) => s.posId === m.posId);
                   return (
-                    <Field key={m.shopCode} label={`Actual ${m.shopCode}`}>
-                      {shop?.available ? amountField(row, shop) : <span className="text-sm text-muted-foreground">—</span>}
-                    </Field>
+                    <div key={m.shopCode} className="space-y-2">
+                      <Field label={`Actual ${m.shopCode}`}>
+                        {shop?.available ? amountField(row, shop) : <span className="text-sm text-muted-foreground">—</span>}
+                      </Field>
+                      <Field label={`On duty ${m.shopCode}`}>
+                        <span className="text-sm tabular-nums">{shop?.available && shop.onDuty != null ? formatHk(shop.onDuty) : "—"}</span>
+                      </Field>
+                    </div>
                   );
                 })}
               </article>
@@ -326,7 +406,10 @@ export default function ActualsPage() {
               <div className="rounded-xl border bg-muted/40 p-3 text-sm">
                 <div className="font-semibold">Total typed {formatHk(typedTotal)}</div>
                 {shops.map((m: any) => (
-                  <div key={m.shopCode} className="tabular-nums">{m.shopCode}: {m.posId ? formatActual(shopTotal(m.posId)) : "—"}</div>
+                  <div key={m.shopCode} className="tabular-nums">
+                    {m.shopCode}: {m.posId ? formatActual(shopTotal(m.posId)) : "—"}
+                    {m.posId && dutyReady ? ` · on duty ${formatActual(dutyTotal(m.posId))}` : ""}
+                  </div>
                 ))}
               </div>
             )}
@@ -338,7 +421,12 @@ export default function ActualsPage() {
                 <tr>
                   <th className="text-left p-2">Brand</th>
                   <th className="text-right p-2">Typed</th>
-                  {(counter?.members ?? []).map((m: any) => <th key={m.shopCode} className="text-right p-2">Actual {m.shopCode}</th>)}
+                  {shops.map((m: any) => (
+                    <th key={`actual-${m.shopCode}`} className="text-right p-2">Actual {m.shopCode}</th>
+                  ))}
+                  {shops.map((m: any) => (
+                    <th key={`duty-${m.shopCode}`} className="text-right p-2">On duty {m.shopCode}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -349,8 +437,16 @@ export default function ActualsPage() {
                     {shops.map((m: any) => {
                       const shop = (row.byShop ?? []).find((s: any) => s.posId === m.posId);
                       return (
-                        <td key={m.shopCode} className="p-2 text-right">
+                        <td key={`actual-${m.shopCode}`} className="p-2 text-right">
                           {shop?.available ? amountField(row, shop) : <span className="text-muted-foreground">—</span>}
+                        </td>
+                      );
+                    })}
+                    {shops.map((m: any) => {
+                      const shop = (row.byShop ?? []).find((s: any) => s.posId === m.posId);
+                      return (
+                        <td key={`duty-${m.shopCode}`} className="p-2 text-right tabular-nums">
+                          {shop?.available && shop.onDuty != null ? formatHk(shop.onDuty) : <span className="text-muted-foreground">—</span>}
                         </td>
                       );
                     })}
@@ -362,7 +458,10 @@ export default function ActualsPage() {
                   <td className="p-2">Total</td>
                   <td className="p-2 text-right tabular-nums">{formatHk(typedTotal)}</td>
                   {shops.map((m: any) => (
-                    <td key={m.shopCode} className="p-2 text-right tabular-nums">{m.posId ? formatActual(shopTotal(m.posId)) : "—"}</td>
+                    <td key={`actual-total-${m.shopCode}`} className="p-2 text-right tabular-nums">{m.posId ? formatActual(shopTotal(m.posId)) : "—"}</td>
+                  ))}
+                  {shops.map((m: any) => (
+                    <td key={`duty-total-${m.shopCode}`} className="p-2 text-right tabular-nums">{m.posId && dutyReady ? formatActual(dutyTotal(m.posId)) : "—"}</td>
                   ))}
                 </tr>
               </tfoot>
@@ -371,6 +470,8 @@ export default function ActualsPage() {
           <StickyActions>
             <Button className="h-11 sm:h-9" onClick={() => save.mutate()} disabled={data?.status === "locked" || save.isPending || rows.length === 0}>Save actuals</Button>
           </StickyActions>
+          </>
+          )}
         </TabsContent>
         {UPLOAD_CHANNELS.map(channel => (
           <TabsContent key={channel} value={`upload-${channel}`} className="mt-4 space-y-3">

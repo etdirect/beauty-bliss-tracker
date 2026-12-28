@@ -6,6 +6,7 @@ import {
   brandDoorTargets,
   calculateCounter,
   shopsForCounterMonth,
+  typedSalesOnDuty,
   projectionFor,
   referenceMonths,
   saveBrandDoorTargets,
@@ -371,7 +372,9 @@ export function registerCommissionRoutes(app: Express) {
       shops.add(row.posId);
       availableByBrand.set(row.brandId, shops);
     }
+    const dutySales = await typedSalesOnDuty(counter, month, ids);
     res.json({
+      dutyReady: dutySales.dutyReady,
       rows: Array.from(availableByBrand.entries()).map(([brandId, shops]) => ({
         brandId,
         name: brands.find(b => b.id === brandId)?.name ?? brandId,
@@ -380,6 +383,7 @@ export function registerCommissionRoutes(app: Express) {
           posId,
           available: shops.has(posId),
           actual: calc.fig.actuals.find(a => a.brandId === brandId && a.posId === posId)?.actualAmount ?? null,
+          onDuty: dutySales.dutyReady ? (dutySales.byBrandShop.get(`${brandId}|${posId}`) ?? 0) : null,
         })),
       })).sort((a, b) => a.name.localeCompare(b.name)),
       reconciliation: {

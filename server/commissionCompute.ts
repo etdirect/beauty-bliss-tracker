@@ -21,6 +21,7 @@ import {
 import { daysInMonth, hkToday, monthEnd, monthStart, previousMonths } from "@shared/hkTime";
 import { resolveCounterShops } from "@shared/doorMix";
 import { brandInitialSlots, brandMatchesReportCode, channelKey, posIdsForCounter } from "@shared/scheme";
+import { reportSalesForDoor, typedSalesOnDates, workedDatesForShop } from "@shared/dutySales";
 import {
   attachStaff,
   combineUploads,
@@ -385,6 +386,36 @@ export async function projectionFor(opts: {
   const pay = monthlyCommission(counted, achievement, calc.tiers.map(stripTier), calc.settings.guaranteedRate);
   const next = nextTierInfo(pay.counted, calc.tiers.map(stripTier), achievement, calc.settings.guaranteedRate);
   return { calc, suggested, dutyAware, projected, counted: pay, next, hasDuty, salesSoFar, rest };
+}
+
+/** Report totals for one door, including doors with no BA. */
+export async function reportDoorSales(channel: Channel, month: string, siteCode: string) {
+  const uploads = await listUploads(channel, month);
+  const combined = combineUploads(channel, month, uploads);
+  const brands = await storage.getBrands();
+  const rows = reportSalesForDoor(combined.brandDoors, siteCode, brands, brandMatchesReportCode);
+  const total = Math.round(rows.reduce((sum, row) => sum + row.amount, 0) * 100) / 100;
+  return { rows, total, uploads: combined.uploads };
+}
+
+/** Typed BA sales on days the regular BA worked at each shop. Null when duty is not filled. */
+export async function typedSalesOnDuty(
+  counter: SchemeCounter,
+  month: string,
+  shopIds: string[],
+): Promise<{ dutyReady: boolean; byBrandShop: Map<string, number> }> {
+  const duty = await commissionRepo().listDuty(counter.id, month);
+  const byBrandShop = new Map<string, number>();
+  if (duty.length === 0) return { dutyReady: false, byBrandShop };
+  const entries = (await salesBetween(monthStart(month), monthEnd(month))).filter(entry => shopIds.includes(entry.counterId));
+  const brands = Array.from(new Set(entries.map(entry => entry.brandId)));
+  for (const posId of shopIds) {
+    const dates = workedDatesForShop(duty, posId);
+    for (const brandId of brands) {
+      byBrandShop.set(`${brandId}|${posId}`, typedSalesOnDates(entries, brandId, posId, dates));
+    }
+  }
+  return { dutyReady: true, byBrandShop };
 }
 
 const REPORT_CHANNELS: Channel[] = ["AEON", "LOGON", "SOGO"];
