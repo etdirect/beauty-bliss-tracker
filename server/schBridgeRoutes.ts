@@ -1,12 +1,13 @@
 import type { Express, Request, Response } from "express";
 import { monthEnd, monthStart, previousMonths } from "@shared/hkTime";
-import { reportSalesForDoor } from "@shared/dutySales";
+import { reportSalesForDoor, reportSalesOnDates, workedDatesForShop } from "@shared/dutySales";
 import { brandMatchesReportCode, channelKey } from "@shared/scheme";
 import { commissionRepo, type SchemeCounter } from "./commissionRepo";
-import { monthFigures } from "./commissionCompute";
+import { monthFigures, shopsForCounterMonth } from "./commissionCompute";
 import {
   attachStaff,
   combineUploads,
+  DOOR_FALLBACK,
   doorsInReport,
   listUploads,
   siteKey,
@@ -145,33 +146,48 @@ function coveredByBaCounter(door: ReportDoor, counters: SchemeCounter[]): boolea
   });
 }
 
+function aeonSiteCode(shopCode: string, loc?: { siteCode?: string | null; storeCode?: string | null }): string {
+  if (loc?.siteCode && loc.siteCode.trim()) return siteKey(loc.siteCode);
+  const code = shopCode.trim().toUpperCase();
+  const fallback = Object.entries(DOOR_FALLBACK).find(([, info]) => info.initials.toUpperCase() === code);
+  if (fallback) return siteKey(fallback[0]);
+  return siteKey(loc?.storeCode || code);
+}
+
+function aeonShopLabel(shopCode: string, loc?: { storeName?: string | null; storeCode?: string | null }): string {
+  const code = (loc?.storeCode || shopCode).trim().toUpperCase();
+  const fallback = Object.values(DOOR_FALLBACK).find((info) => info.initials.toUpperCase() === code);
+  const rawName = (loc?.storeName || "").trim();
+  const cleanName = rawName && !/\(auto-created\)/i.test(rawName) ? rawName : (fallback?.name || "");
+  if (cleanName) {
+    const upper = cleanName.toUpperCase();
+    if (upper.startsWith("AEON ")) return cleanName;
+    if (upper.startsWith(`${code} `)) return `AEON ${cleanName}`;
+    return `AEON ${code} ${cleanName}`.trim();
+  }
+  return `AEON ${code}`.trim();
+}
+
+function aeonRowRank(row: { channel: string; counterName: string; hasBa: boolean }): number {
+  if (row.channel !== "AEON") return 0;
+  if (/^AEON\s+KH\b/i.test(row.counterName)) return 0;
+  if (/^AEON\s+SK\b/i.test(row.counterName)) return 1;
+  if (/^AEON\s+BA\s*\(on-duty\)/i.test(row.counterName)) return 2;
+  return row.hasBa ? 3 : 4;
+}
+
 async function counterSummaryRows(month: string) {
   const repo = commissionRepo();
-  const counters = (await repo.listCounters()).filter((counter) => counter.isActive);
-  const prevMonth = previousMonths(month, 1)[0];
-  const rows = [];
-  for (const counter of counters) {
-    const current = await storeSales(counter.id, month);
-    const previous = prevMonth ? await storeSales(counter.id, prevMonth) : { netSalesHkd: 0, posFigureHkd: 0, targetHkd: 0 };
-    rows.push(summaryRow({
-      month,
-      counterName: counter.name,
-      channel: schChannel(counter.channel),
-      storeCode: counter.code,
-      netSalesHkd: current.netSalesHkd,
-      prevMonthSalesHkd: previous.netSalesHkd,
-      targetHkd: current.targetHkd,
-      posFigureHkd: current.posFigureHkd,
-      hasBa: true,
-    }));
-  }
-
-  const [locations, users, assignments, brands] = await Promise.all([
+  const [countersAll, locations, users, assignments, brands] = await Promise.all([
+    repo.listCounters(),
     storage.getPosLocations(),
     storage.getUsers(),
     storage.getUserPosAssignments(),
     storage.getBrands(),
   ]);
+  const counters = countersAll.filter((counter) => counter.isActive);
+  const prevMonth = previousMonths(month, 1)[0];
+
   const uploadsByKey = new Map<string, StoredUpload[]>();
   const loadUploads = async (channel: Channel, oneMonth: string) => {
     const key = `${channel}|${oneMonth}`;
@@ -188,6 +204,129 @@ async function counterSummaryRows(month: string) {
     const brandRows = reportSalesForDoor(combined.brandDoors, siteCode, brands, brandMatchesReportCode);
     return round2(brandRows.reduce((sum, row) => sum + row.amount, 0));
   };
+
+  const aeonSplitSummary = async (counter: SchemeCounter, oneMonth: string) => {
+    const ids = await shopsForCounterMonth(counter, oneMonth);
+    const fig = await monthFigures(counter, oneMonth, ids);
+    const uploads = await loadUploads("AEON", oneMonth);
+    const combined = combineUploads("AEON", oneMonth, uploads);
+    const published = (await repo.listBrandTargets(counter.id, oneMonth)).filter((row) => row.status === "published");
+    const brandTargetSum = published.reduce((sum, row) => sum + row.finalTarget, 0);
+    const counterTarget = await repo.getCounterTarget(counter.id, oneMonth);
+    const targetHkd = round2(
+      counterTarget?.finalCounterTarget
+      || brandTargetSum
+      || counter.minTarget
+      || 0,
+    );
+
+    const shops = counter.members.map((member) => {
+      const shopCode = (member.shopCode || member.storeCode || "").trim().toUpperCase();
+      const loc = locations.find((item) => member.posId && item.id === member.posId)
+        ?? locations.find(
+          (item) =>
+            item.isActive !== false
+            && channelKey(item.salesChannel) === "AEON"
+            && item.storeCode.toUpperCase() === shopCode,
+        );
+      const posId = member.posId || loc?.id || null;
+      const siteCode = aeonSiteCode(shopCode, loc);
+      const label = aeonShopLabel(shopCode, loc);
+
+      // Full-month store sales: prefer uploaded AEON report, fall back to saved shop actuals or typed daily sales.
+      const reportRows = reportSalesForDoor(combined.brandDoors, siteCode, brands, brandMatchesReportCode);
+      let monthlySalesHkd = round2(reportRows.reduce((sum, row) => sum + row.amount, 0));
+      if (reportRows.length === 0 && posId) {
+        if (fig.shopActual.has(posId)) {
+          monthlySalesHkd = round2(fig.shopActual.get(posId) ?? 0);
+        } else {
+          let typedTotal = 0;
+          Array.from(fig.daily.entries()).forEach(([key, amount]) => {
+            if (key.startsWith(`${posId}|`)) typedTotal += amount;
+          });
+          monthlySalesHkd = round2(typedTotal);
+        }
+      }
+
+      // BA on-duty sales: daily sales report on WORKED days for this shop, or typed BA sales on those days.
+      const dates = posId ? workedDatesForShop(fig.duty, posId) : new Set<string>();
+      const workedDays = dates.size;
+      let onDutySalesHkd = 0;
+      if (workedDays > 0) {
+        if ((combined.dailyLines?.length ?? 0) > 0) {
+          onDutySalesHkd = reportSalesOnDates(combined.dailyLines, siteCode, dates, () => true);
+        } else if (posId) {
+          let typedDuty = 0;
+          dates.forEach((date) => {
+            typedDuty += fig.daily.get(`${posId}|${date}`) ?? 0;
+          });
+          onDutySalesHkd = round2(typedDuty);
+        }
+      }
+
+      return { shopCode, label, siteCode, monthlySalesHkd, workedDays, onDutySalesHkd };
+    });
+
+    const baOnDutyTotalHkd = round2(shops.reduce((sum, s) => sum + s.onDutySalesHkd, 0));
+    const totalWorkedDays = shops.reduce((sum, s) => sum + s.workedDays, 0);
+    const dutySummary = totalWorkedDays > 0
+      ? shops.filter((s) => s.workedDays > 0).map((s) => `${s.workedDays}d ${s.shopCode}`).join(" + ")
+      : "duty record pending";
+
+    return { shops, baOnDutyTotalHkd, dutySummary, targetHkd };
+  };
+
+  const rows = [];
+  for (const counter of counters) {
+    if (channelKey(counter.channel) === "AEON" && counter.members.length > 1) {
+      const current = await aeonSplitSummary(counter, month);
+      const previous = prevMonth ? await aeonSplitSummary(counter, prevMonth) : null;
+      for (const shop of current.shops) {
+        const prevShop = previous?.shops.find((s) => s.shopCode === shop.shopCode);
+        rows.push(summaryRow({
+          month,
+          counterName: shop.label,
+          channel: "AEON",
+          storeCode: shop.shopCode,
+          netSalesHkd: shop.monthlySalesHkd,
+          prevMonthSalesHkd: prevShop?.monthlySalesHkd ?? 0,
+          targetHkd: 0,
+          posFigureHkd: shop.monthlySalesHkd,
+          hasBa: true,
+          notes: shop.workedDays > 0
+            ? `Full-month store sales (BA stationed ${shop.workedDays}d)`
+            : "Full-month store sales",
+        }));
+      }
+      rows.push(summaryRow({
+        month,
+        counterName: "AEON BA (on-duty)",
+        channel: "AEON",
+        storeCode: "AEON_BA",
+        netSalesHkd: current.baOnDutyTotalHkd,
+        prevMonthSalesHkd: previous?.baOnDutyTotalHkd ?? 0,
+        targetHkd: current.targetHkd,
+        posFigureHkd: current.baOnDutyTotalHkd,
+        hasBa: true,
+        notes: `BA on-duty combined (${current.dutySummary}); subset of KH + SK`,
+      }));
+      continue;
+    }
+
+    const current = await storeSales(counter.id, month);
+    const previous = prevMonth ? await storeSales(counter.id, prevMonth) : { netSalesHkd: 0, posFigureHkd: 0, targetHkd: 0 };
+    rows.push(summaryRow({
+      month,
+      counterName: counter.name,
+      channel: schChannel(counter.channel),
+      storeCode: counter.code,
+      netSalesHkd: current.netSalesHkd,
+      prevMonthSalesHkd: previous.netSalesHkd,
+      targetHkd: current.targetHkd,
+      posFigureHkd: current.posFigureHkd,
+      hasBa: true,
+    }));
+  }
 
   const seenDoors = new Set<string>();
   const monthsToScan = prevMonth ? [month, prevMonth] : [month];
@@ -207,7 +346,7 @@ async function counterSummaryRows(month: string) {
       if (coveredByBaCounter(door, counters)) continue;
       const currentSales = await reportTotal(channel, month, door.siteCode);
       const previousSales = await reportTotal(channel, prevMonth, door.siteCode);
-      const hasBa = door.hasBa;
+      const hasBa = door.hasBa && !/\(auto-created\)/i.test(door.name);
       const baseName = reportDoorLabel(door);
       const counterName = hasBa ? baseName : withNoBaLabel(baseName);
       rows.push(summaryRow({
@@ -227,7 +366,8 @@ async function counterSummaryRows(month: string) {
 
   return rows.sort((a, b) => {
     const channelDelta = (CHANNEL_SORT[a.channel] ?? 99) - (CHANNEL_SORT[b.channel] ?? 99);
-    return channelDelta || a.counterName.localeCompare(b.counterName);
+    const aeonDelta = aeonRowRank(a) - aeonRowRank(b);
+    return channelDelta || aeonDelta || a.counterName.localeCompare(b.counterName);
   });
 }
 
