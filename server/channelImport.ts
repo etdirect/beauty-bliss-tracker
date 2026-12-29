@@ -16,6 +16,18 @@ export interface SkuLine {
   /** net = till amount. before-invoice-discount = product line before the invoice discount is shared. */
   amountBasis: "net" | "before-invoice-discount";
   source: "aeon" | "cashier" | "split";
+  /** AEON item code from the channel, used to match the sales report to the adjusted workbook. */
+  itemCode?: string;
+}
+
+export interface DailySkuLine {
+  date: string;
+  siteCode: string;
+  brandCode: string;
+  sku: string;
+  name: string;
+  qty: number;
+  amount: number;
 }
 
 export interface BrandDoor {
@@ -39,6 +51,7 @@ export interface ParsedUpload {
   brandDoors: BrandDoor[];
   motherDoors: MotherDoor[];
   warnings: string[];
+  dailyLines?: DailySkuLine[];
 }
 
 export interface StoredUpload extends ParsedUpload {
@@ -58,6 +71,7 @@ export const BRAND_NAMES: Record<string, string> = {
   NOVE: "Novexpert",
   PH: "Phyto",
   PE: "Pestlo",
+  FN: "Fleurance Nature",
   TA: "Talika",
   GD: "GD11",
   GE: "Geske",
@@ -171,6 +185,49 @@ function siteCodeOf(value: unknown): string {
   return raw;
 }
 
+function aeonItemCode(value: unknown): string {
+  const raw = text(value).replace(/\.0$/, "");
+  if (/^\d+$/.test(raw)) return raw.padStart(9, "0");
+  return raw;
+}
+
+function isoDate(value: unknown): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, "0");
+    const day = String(value.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+  const raw = text(value);
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (match) return match[1];
+  if (typeof value === "number" && Number.isFinite(value) && value > 20000) {
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (parsed) {
+      return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+    }
+  }
+  return "";
+}
+
+/** Brand on a raw AEON line. The channel Brand column is often blank, so the item name is used too. */
+export function aeonBrandFromReport(brandCol: unknown, description: unknown): string {
+  const brand = text(brandCol).toUpperCase();
+  const desc = text(description).toUpperCase();
+  const both = `${brand} ${desc}`;
+  if (both.includes("ADOPT")) return "AD";
+  if (brand.includes("EMBRY") || desc.includes("EMBRYOLISSE") || desc.includes("全能奇蹟")) return "EM";
+  if (both.includes("LADOR") || desc.includes("LPP") || desc.includes("香水髮油") || desc.includes("角蛋白")) return "LA";
+  if (both.includes("PHYTO") || desc.startsWith("PH ") || desc.startsWith("PH-")) return "PH";
+  if (desc.includes("NEUTRADERM")) return "NE";
+  if (desc.includes("NOVEXPERT")) return "NOVE";
+  if (desc.includes("ASD")) return "ASD";
+  if (brand.includes("RENE") || desc.includes("FURTERER") || desc.includes("CONSIGN RF")) return "RF";
+  if (brand.includes("FLUE") || desc.includes("FLEURANCE") || desc.includes("FLUENATURE")) return "FN";
+  if (brand.includes("BIOLANE") || desc.includes("BIOLANE") || desc.includes("法國貝兒")) return "BIOLANE";
+  return canonicalBrandCode(text(brandCol));
+}
+
 function sheetRows(wb: XLSX.WorkBook, name: string): unknown[][] {
   const sheet = wb.Sheets[name];
   if (!sheet) return [];
@@ -230,11 +287,97 @@ export function parseAeon(buffer: Buffer): ParsedUpload {
     skuLines.push({
       siteCode, brandCode, sku: text(row[iSg]) || text(row[iItem]), name,
       qty, amount: round2(amount), amountBasis: "net", source: "aeon",
+      itemCode: aeonItemCode(row[iItem]),
     });
     addBrand(brands, siteCode, brandCode, qty, amount);
   }
   if (skuLines.length === 0) throw new Error("No product lines were found in the AEON report.");
-  return { channel: "AEON", kind: "aeon", skuLines, brandDoors: finishBrands(brands), motherDoors: [], warnings: [] };
+  return { channel: "AEON", kind: "split", skuLines, brandDoors: finishBrands(brands), motherDoors: [], warnings: [] };
+}
+
+function addDaily(map: Map<string, DailySkuLine>, line: DailySkuLine) {
+  const key = `${line.date}|${line.siteCode}|${line.brandCode}|${line.sku}`;
+  const row = map.get(key) ?? { ...line, qty: 0, amount: 0 };
+  row.qty += line.qty;
+  row.amount += line.amount;
+  map.set(key, row);
+}
+
+function finishDaily(map: Map<string, DailySkuLine>): DailySkuLine[] {
+  return Array.from(map.values()).map(row => ({ ...row, qty: round2(row.qty), amount: round2(row.amount) }));
+}
+
+function skuLinesFromDaily(lines: DailySkuLine[]): SkuLine[] {
+  const map = new Map<string, SkuLine>();
+  for (const line of lines) {
+    const key = `${line.siteCode}|${line.brandCode}|${line.sku}`;
+    const row = map.get(key) ?? {
+      siteCode: line.siteCode, brandCode: line.brandCode, sku: line.sku, name: line.name,
+      qty: 0, amount: 0, amountBasis: "net" as const, source: "cashier" as const, itemCode: line.sku,
+    };
+    row.qty += line.qty;
+    row.amount += line.amount;
+    map.set(key, row);
+  }
+  return Array.from(map.values()).map(row => ({ ...row, qty: round2(row.qty), amount: round2(row.amount) }));
+}
+
+function brandDoorsFromDaily(lines: DailySkuLine[]): BrandDoor[] {
+  const brands = new Map<string, BrandDoor>();
+  for (const line of lines) addBrand(brands, line.siteCode, line.brandCode, line.qty, line.amount);
+  return finishBrands(brands);
+}
+
+export function parseAeonSales(buffer: Buffer, month?: string): ParsedUpload {
+  const wb = XLSX.read(buffer, { type: "buffer", cellDates: true });
+  const found = pickSheet(wb, ["SP_SlsPromoRpt(SUMM)"], ["transaction date", "store", "net sales"]);
+  if (!found) throw new Error("This does not look like an AEON sales report. The sheet needs Transaction Date, Store, and Net Sales columns.");
+  const headerAt = findHeaderRow(found.rows, ["transaction date", "store", "net sales"]);
+  const header = found.rows[headerAt] ?? [];
+  const iDate = col(header, "transaction date");
+  const iStore = col(header, "store");
+  const iSku = col(header, "short sku");
+  const iName = col(header, "item desc");
+  const iBrand = col(header, "brand");
+  const iQty = col(header, "total quantity");
+  const iAmt = col(header, "net sales");
+  const daily = new Map<string, DailySkuLine>();
+  let unmatched = 0;
+  let outsideMonth = 0;
+  for (const row of found.rows.slice(headerAt + 1)) {
+    const date = isoDate(row[iDate]);
+    const siteCode = siteCodeOf(row[iStore]);
+    if (!date || !siteCode) continue;
+    if (month && !date.startsWith(month)) {
+      outsideMonth += 1;
+      continue;
+    }
+    const qty = num(row[iQty]);
+    const amount = num(row[iAmt]);
+    if (qty === 0 && amount === 0) continue;
+    const name = text(row[iName]);
+    const sku = aeonItemCode(row[iSku]);
+    const brandCode = aeonBrandFromReport(row[iBrand], name) || "UNMAPPED";
+    if (brandCode === "UNMAPPED") unmatched += 1;
+    addDaily(daily, {
+      date, siteCode, brandCode, sku, name,
+      qty, amount: round2(amount),
+    });
+  }
+  const dailyLines = finishDaily(daily);
+  if (dailyLines.length === 0) throw new Error("No daily sales lines were found in the AEON sales report.");
+  const warnings: string[] = [];
+  if (unmatched > 0) warnings.push(`${unmatched} sales-report lines have no brand yet. Upload the adjusted workbook so those items can be matched.`);
+  if (outsideMonth > 0) warnings.push(`${outsideMonth} sales-report lines are outside ${month} and were left out.`);
+  return {
+    channel: "AEON",
+    kind: "cashier",
+    skuLines: skuLinesFromDaily(dailyLines),
+    brandDoors: brandDoorsFromDaily(dailyLines),
+    motherDoors: [],
+    warnings,
+    dailyLines,
+  };
 }
 
 export function parseCashier(buffer: Buffer, channel: "LOGON" | "SOGO"): ParsedUpload {
@@ -349,10 +492,11 @@ export function parseSplit(buffer: Buffer, channel: "LOGON" | "SOGO"): ParsedUpl
   return { channel, kind: "split", skuLines, brandDoors: finishBrands(brands), motherDoors: [], warnings };
 }
 
-export function parseUpload(buffer: Buffer, channel: Channel, kind: UploadKind): ParsedUpload {
+export function parseUpload(buffer: Buffer, channel: Channel, kind: UploadKind, month?: string): ParsedUpload {
   if (channel === "AEON") {
-    if (kind !== "aeon") throw new Error("AEON uses a single sales report.");
-    return parseAeon(buffer);
+    if (kind === "cashier") return parseAeonSales(buffer, month);
+    if (kind === "split" || kind === "aeon") return parseAeon(buffer);
+    throw new Error("Choose the AEON sales report or the AEON adjusted workbook.");
   }
   if (kind === "cashier") return parseCashier(buffer, channel);
   if (kind === "split") return parseSplit(buffer, channel);
@@ -395,6 +539,7 @@ function payloadOf(row: StoredUpload): ParsedUpload {
     brandDoors: row.brandDoors,
     motherDoors: row.motherDoors,
     warnings: row.warnings,
+    dailyLines: row.dailyLines ?? [],
   };
 }
 
@@ -495,9 +640,67 @@ export interface CombinedReport {
   motherDoors: MotherDoor[];
   splitDoors: { siteCode: string; amount: number }[];
   warnings: string[];
+  dailyLines: DailySkuLine[];
+}
+
+function aeonAdjustedUpload(uploads: StoredUpload[]): StoredUpload | undefined {
+  return uploads.find(row => row.kind === "split") ?? uploads.find(row => row.kind === "aeon");
+}
+
+function remapAeonDaily(dailyLines: DailySkuLine[], adjusted: StoredUpload | undefined): DailySkuLine[] {
+  if (!adjusted) return dailyLines;
+  const byItem = new Map<string, string>();
+  for (const line of adjusted.skuLines) {
+    const item = aeonItemCode(line.itemCode || "");
+    if (item && line.brandCode) byItem.set(item, line.brandCode);
+  }
+  if (byItem.size === 0) return dailyLines;
+  const remapped = new Map<string, DailySkuLine>();
+  for (const line of dailyLines) {
+    const brandCode = byItem.get(aeonItemCode(line.sku)) || line.brandCode;
+    addDaily(remapped, { ...line, brandCode });
+  }
+  return finishDaily(remapped);
+}
+
+function combineAeon(month: string, uploads: StoredUpload[]): CombinedReport {
+  const sales = uploads.find(row => row.kind === "cashier");
+  const adjusted = aeonAdjustedUpload(uploads);
+  const dailyLines = remapAeonDaily(sales?.dailyLines ?? [], adjusted);
+  const brandDoors = adjusted?.brandDoors ?? (dailyLines.length ? brandDoorsFromDaily(dailyLines) : sales?.brandDoors ?? []);
+  const skuLines = adjusted?.skuLines ?? (dailyLines.length ? skuLinesFromDaily(dailyLines) : sales?.skuLines ?? []);
+  const warnings = uploads.flatMap(row => row.warnings).filter(warning => {
+    if (adjusted && warning.includes("no brand yet")) return false;
+    return true;
+  });
+  if (sales && !adjusted) {
+    warnings.push("Upload the AEON adjusted workbook for the mapped brand totals. Daily sales can still be used with the duty record.");
+  }
+  if (adjusted && dailyLines.some(row => !row.brandCode || row.brandCode === "UNMAPPED")) {
+    warnings.push("Some sales-report items are still not in the adjusted workbook.");
+  }
+  if (sales && adjusted) {
+    const salesTotal = round2((sales.dailyLines ?? sales.brandDoors ?? []).reduce((sum, row) => sum + row.amount, 0));
+    const adjustedTotal = round2(adjusted.brandDoors.reduce((sum, row) => sum + row.amount, 0));
+    if (Math.abs(salesTotal - adjustedTotal) > 0.05) {
+      warnings.push(`The AEON sales report total is HK$${salesTotal.toLocaleString("en-HK")} and the adjusted workbook is HK$${adjustedTotal.toLocaleString("en-HK")}.`);
+    }
+  }
+  return {
+    channel: "AEON",
+    month,
+    uploads: uploads.map(row => ({ kind: row.kind, filename: row.filename, uploadedAt: row.uploadedAt })),
+    brandDoors,
+    skuLines,
+    motherDoors: [],
+    splitDoors: [],
+    warnings,
+    dailyLines,
+  };
 }
 
 export function combineUploads(channel: Channel, month: string, uploads: StoredUpload[]): CombinedReport {
+  if (channel === "AEON") return combineAeon(month, uploads);
   const cashier = uploads.find(row => row.kind === "cashier" || row.kind === "aeon");
   const split = uploads.find(row => row.kind === "split");
   const brands = new Map<string, BrandDoor>();
@@ -526,6 +729,7 @@ export function combineUploads(channel: Channel, month: string, uploads: StoredU
     motherDoors: cashier?.motherDoors ?? [],
     splitDoors: Array.from(splitByDoor.entries()).map(([siteCode, amount]) => ({ siteCode, amount: round2(amount) })),
     warnings,
+    dailyLines: [],
   };
 }
 
@@ -553,6 +757,7 @@ export function doorsInReport(channel: Channel, month: string, uploads: StoredUp
   for (const row of combined.brandDoors) sites.add(siteKey(row.siteCode));
   for (const row of combined.motherDoors) sites.add(siteKey(row.siteCode));
   for (const row of combined.skuLines) sites.add(siteKey(row.siteCode));
+  for (const row of combined.dailyLines) sites.add(siteKey(row.siteCode));
   return Array.from(sites).map(siteCode => {
     const known = DOOR_FALLBACK[siteCode];
     return {

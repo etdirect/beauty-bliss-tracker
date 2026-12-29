@@ -339,7 +339,10 @@ export async function registerRoutes(
     }
     if (!req.file) return res.status(400).json({ error: "Choose an Excel file." });
     try {
-      const parsed = parseUpload(req.file.buffer, channel, kind);
+      const parsed = parseUpload(req.file.buffer, channel, kind, month);
+      if (channel === "AEON" && parsed.kind === "split") {
+        await deleteUpload("AEON", month, "aeon");
+      }
       await saveUpload(month, req.file.originalname || "upload.xlsx", parsed);
       const filled = await fillCommissionActuals(channel, month, user.id);
       const uploads = await listUploads(channel, month);
@@ -385,7 +388,7 @@ export async function registerRoutes(
     if (!salesChannel || !storeCode || !storeName) {
       return res.status(400).json({ error: "salesChannel, storeCode, storeName required" });
     }
-    const pos = await storage.createPosLocation({ salesChannel, storeCode, storeName, isActive: req.body.isActive ?? true });
+    const pos = await storage.createPosLocation({ salesChannel, storeCode, storeName, siteCode: req.body.siteCode ?? "", isActive: req.body.isActive ?? true });
     res.json(pos);
   });
 

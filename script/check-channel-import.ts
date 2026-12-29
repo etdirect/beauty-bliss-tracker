@@ -1,5 +1,5 @@
 import { readFileSync } from "fs";
-import { parseAeon, parseCashier, parseSplit, combineUploads } from "../server/channelImport";
+import { parseAeon, parseAeonSales, parseCashier, parseSplit, combineUploads } from "../server/channelImport";
 
 const root = "artifacts/";
 function load(name: string) {
@@ -11,6 +11,9 @@ function sum(rows: { amount: number }[]) {
 
 const aeon = parseAeon(load("AEON sales report_202610.xlsx"));
 console.log("AEON", sum(aeon.brandDoors), aeon.skuLines.reduce((s, r) => s + r.qty, 0), aeon.skuLines.length);
+
+const aeonSales = parseAeonSales(load("AEON Supergo OCT 2026.xls"), "2026-10");
+console.log("AEON sales", sum(aeonSales.brandDoors), aeonSales.dailyLines?.length, aeonSales.skuLines.length);
 
 const logon = parseCashier(load("Logon sales report_202610.xlsx"), "LOGON");
 console.log("LOGON products", sum(logon.brandDoors), "mother", sum(logon.motherDoors), logon.motherDoors.map(d => d.siteCode + ":" + d.amount).join(", "));
@@ -37,6 +40,7 @@ const expect = (name: string, got: number, want: number) => {
   } else console.log("ok", name, got);
 };
 expect("aeon", sum(aeon.brandDoors), 260238.82);
+expect("aeon sales", Math.round((aeonSales.dailyLines ?? []).reduce((s, r) => s + r.amount, 0) * 100) / 100, 260238.82);
 expect("logon products", sum(logon.brandDoors), 108768.9);
 expect("logon mother", sum(logon.motherDoors), 426390);
 expect("logon split", sum(logonSplit.brandDoors), 425862);

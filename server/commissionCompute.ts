@@ -21,7 +21,7 @@ import {
 import { daysInMonth, hkToday, monthEnd, monthStart, previousMonths } from "@shared/hkTime";
 import { resolveCounterShops } from "@shared/doorMix";
 import { brandInitialSlots, brandMatchesReportCode, channelKey, posIdsForCounter } from "@shared/scheme";
-import { reportSalesForDoor, typedSalesOnDates, workedDatesForShop } from "@shared/dutySales";
+import { reportSalesForDoor, reportSalesOnDates, typedSalesOnDates, workedDatesForShop } from "@shared/dutySales";
 import {
   attachStaff,
   combineUploads,
@@ -416,6 +416,35 @@ export async function typedSalesOnDuty(
     }
   }
   return { dutyReady: true, byBrandShop };
+}
+
+/** AEON on-duty sales from the daily sales report when it is uploaded; otherwise typed BA sales. */
+export async function salesOnDuty(
+  counter: SchemeCounter,
+  month: string,
+  shopIds: string[],
+): Promise<{ dutyReady: boolean; byBrandShop: Map<string, number>; source: "report" | "typed" }> {
+  const typed = await typedSalesOnDuty(counter, month, shopIds);
+  if (channelKey(counter.channel) !== "AEON") return { ...typed, source: "typed" };
+  const uploads = await listUploads("AEON", month);
+  const combined = combineUploads("AEON", month, uploads);
+  if ((combined.dailyLines?.length ?? 0) === 0) return { ...typed, source: "typed" };
+  const duty = await commissionRepo().listDuty(counter.id, month);
+  const byBrandShop = new Map<string, number>();
+  if (duty.length === 0) return { dutyReady: false, byBrandShop, source: "report" };
+  const [locations, brands] = await Promise.all([storage.getPosLocations(), storage.getBrands()]);
+  for (const posId of shopIds) {
+    const loc = locations.find(item => item.id === posId);
+    const siteCode = loc?.siteCode || loc?.storeCode || "";
+    const dates = workedDatesForShop(duty, posId);
+    for (const brand of brands) {
+      byBrandShop.set(
+        `${brand.id}|${posId}`,
+        reportSalesOnDates(combined.dailyLines, siteCode, dates, code => brandMatchesReportCode(brand, code)),
+      );
+    }
+  }
+  return { dutyReady: true, byBrandShop, source: "report" };
 }
 
 const REPORT_CHANNELS: Channel[] = ["AEON", "LOGON", "SOGO"];

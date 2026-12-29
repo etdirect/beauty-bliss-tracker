@@ -47,7 +47,7 @@ interface PosRow {
 
 const BRAND_NAMES: Record<string, string> = {
   AD: "Adopt", ASD: "ASDceuticals", AT: "Athe", EM: "Embryolisse", LA: "Lador",
-  NE: "Neutraderm", NOVE: "Novexpert", PH: "Phyto", PE: "Pestlo", TA: "Talika",
+  NE: "Neutraderm", NOVE: "Novexpert", PH: "Phyto", PE: "Pestlo", FN: "Fleurance Nature", TA: "Talika",
   GD: "GD11", GE: "Geske", RF: "Rene Furterer", SAM: "SAMPAR", KL: "Klorane",
   BB: "Beauty Bliss", XP: "Xposome", EE: "elvis+elvin", A18: "Addmino18",
 };

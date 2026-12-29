@@ -20,6 +20,13 @@ export interface ReportBrandDoor {
   amount: number;
 }
 
+export interface DailyReportSale {
+  date: string;
+  siteCode: string;
+  brandCode: string;
+  amount: number;
+}
+
 export interface BrandLike {
   id: string;
   name: string;
@@ -44,6 +51,22 @@ export function workedDatesForShop(duty: DutyLike[], posId: string): Set<string>
     dates.add(day.date);
   }
   return dates;
+}
+
+/** Channel-report sales for one door on the given dates. Brand matching is done by the caller. */
+export function reportSalesOnDates(
+  lines: DailyReportSale[],
+  siteCode: string,
+  dates: Set<string>,
+  brandOk: (brandCode: string) => boolean,
+): number {
+  const want = siteKey(siteCode);
+  let sum = 0;
+  for (const line of lines) {
+    if (siteKey(line.siteCode) !== want || !dates.has(line.date) || !brandOk(line.brandCode)) continue;
+    sum += Number(line.amount) || 0;
+  }
+  return round2(sum);
 }
 
 /** Typed BA sales for one brand at one shop, on the given dates. */

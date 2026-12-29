@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { brandMatchesReportCode } from "./scheme";
-import { doorSalesQuery, reportSalesForDoor, typedSalesOnDates, workedDatesForShop } from "./dutySales";
+import { doorSalesQuery, reportSalesForDoor, reportSalesOnDates, typedSalesOnDates, workedDatesForShop } from "./dutySales";
 
 describe("duty-day typed sales", () => {
   const duty = [
@@ -24,6 +24,18 @@ describe("duty-day typed sales", () => {
       { counterId: "kh", brandId: "ph", date: "2026-12-03", amount: 10 },
     ];
     expect(typedSalesOnDates(entries, "em", "kh", dates)).toBe(150.5);
+  });
+
+  it("adds AEON report sales for worked days only", () => {
+    const dates = workedDatesForShop(duty, "kh");
+    const lines = [
+      { date: "2026-12-03", siteCode: "001", brandCode: "EM", amount: 100 },
+      { date: "2026-12-04", siteCode: "001", brandCode: "EM", amount: 50.5 },
+      { date: "2026-12-07", siteCode: "001", brandCode: "EM", amount: 999 },
+      { date: "2026-12-03", siteCode: "002", brandCode: "EM", amount: 20 },
+      { date: "2026-12-03", siteCode: "001", brandCode: "PH", amount: 10 },
+    ];
+    expect(reportSalesOnDates(lines, "001", dates, code => code === "EM")).toBe(150.5);
   });
 });
 

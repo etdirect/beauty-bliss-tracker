@@ -20,9 +20,14 @@ Three results, used later as follows:
 
 A door total in dollars can come from the cashier file alone. A **brand** target cannot, when a mother code is in the file.
 
-## AEON — one file
+## AEON — two files, two upload tabs
 
-One upload. From that file take sales by brand, sales by door, and each SKU’s units and amount. Match the shop number to Settings by site code (001 Kornhill, 002 Skyline, 006 Kowloon Bay, 007 Whampoa, 210 Yau Tong). The amount column is the same basis as the figure a BA types.
+Each tab tells the user which file to choose.
+
+1. **AEON Sales report.** The raw file from the sales channel (`AEON Supergo …xls`). It has sales by day and sales by item by day. Amount is **Net Sales**. Match the shop number to Settings by site code (001 Kornhill, 002 Skyline, 006 Kowloon Bay, 007 Whampoa, 210 Yau Tong). With the Duty Record, add those daily sales on the days marked Worked at that door. That is the BA’s on-duty actual.
+2. **AEON Adjusted workbook.** The file previously uploaded as the AEON sales report. It maps each item to a brand and gives the month’s brand, door, and SKU totals. Use this file for brand targets.
+
+If only the sales report is uploaded, brand is read from the item name until the adjusted workbook is added. Do not add the two files together.
 
 ## LOGON — two files, two upload tabs
 

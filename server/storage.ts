@@ -1631,7 +1631,7 @@ export class MemStorage implements IStorage {
     for (const pd of posData) {
       const id = randomUUID();
       posIds.push(id);
-      this.posLocationsMap.set(id, { id, ...pd, isActive: true });
+      this.posLocationsMap.set(id, { id, ...pd, siteCode: "", isActive: true });
     }
 
     // Also seed legacy counters with the same IDs so sales_entries work
@@ -1913,7 +1913,7 @@ export class MemStorage implements IStorage {
   async getPosLocation(id: string): Promise<PosLocation | undefined> { return this.posLocationsMap.get(id); }
   async createPosLocation(data: InsertPosLocation): Promise<PosLocation> {
     const id = randomUUID();
-    const pos: PosLocation = { id, salesChannel: data.salesChannel, storeCode: data.storeCode, storeName: data.storeName, isActive: data.isActive ?? true };
+    const pos: PosLocation = { id, salesChannel: data.salesChannel, storeCode: data.storeCode, siteCode: data.siteCode ?? "", storeName: data.storeName, isActive: data.isActive ?? true };
     this.posLocationsMap.set(id, pos);
     // Also create a legacy counter for backward compat
     this.counters.set(id, { id, name: data.storeName, isActive: data.isActive ?? true });

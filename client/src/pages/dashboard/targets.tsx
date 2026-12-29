@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -130,12 +131,40 @@ function AllStoresBoard({ stores, onOpen }: { stores: OverviewStore[]; onOpen: (
   );
 }
 
+function stripAmount(value: string) {
+  return value.replace(/,/g, "").trim();
+}
+
+function parseAmount(value: string | undefined) {
+  const cleaned = stripAmount(value ?? "");
+  if (cleaned === "" || Number.isNaN(Number(cleaned))) return null;
+  return Number(cleaned);
+}
+
+function formatAmountInput(value: string) {
+  const cleaned = stripAmount(value);
+  if (cleaned === "") return "";
+  if (!/^\d*\.?\d*$/.test(cleaned)) return value;
+  const [whole, fraction] = cleaned.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction != null ? `${grouped}.${fraction}` : grouped;
+}
+
 function brandFinal(starting: number, allMultiplier: number, multiplier: string, amount: string) {
-  if (amount.trim() !== "" && !Number.isNaN(Number(amount))) return Number(amount);
+  const typed = parseAmount(amount);
+  if (typed != null) return typed;
   const brandMul = Number(multiplier);
   const allMul = Number(allMultiplier);
   return starting * (Number.isFinite(allMul) ? allMul : 1) * (Number.isFinite(brandMul) ? brandMul : 1);
 }
+
+function typedAmount(value: string | undefined) {
+  return parseAmount(value);
+}
+
+type OverwriteAsk =
+  | { kind: "store"; publish: boolean }
+  | { kind: "brand" };
 
 export default function TargetsPage() {
   const { toast } = useToast();
@@ -151,6 +180,8 @@ export default function TargetsPage() {
   const [doorKey, setDoorKey] = useState("");
   const [brandId, setBrandId] = useState("");
   const [doorAmounts, setDoorAmounts] = useState<Record<string, string>>({});
+  const [overwriteAsk, setOverwriteAsk] = useState<OverwriteAsk | null>(null);
+  const [overwriteAck, setOverwriteAck] = useState(false);
   const historyMonths = useMemo(() => {
     if (/^\d{4}-\d{2}$/.test(fromMonth) && /^\d{4}-\d{2}$/.test(toMonth) && fromMonth <= toMonth) {
       const out: string[] = [];
@@ -212,7 +243,7 @@ export default function TargetsPage() {
     for (const row of data.ref.rows ?? []) {
       nextAdj[row.brandId] = String(data.brandAdjustments?.[row.brandId] ?? 1);
       const manual = data.manualAmounts?.[row.brandId];
-      nextAmt[row.brandId] = manual == null ? "" : String(manual);
+      nextAmt[row.brandId] = manual == null ? "" : formatAmountInput(String(manual));
     }
     setBrandAdj(nextAdj);
     setAmounts(nextAmt);
@@ -236,7 +267,8 @@ export default function TargetsPage() {
       const manualAmounts: Record<string, string> = {};
       for (const row of rows) {
         adjustments[row.brandId] = Number(brandAdj[row.brandId] || 1);
-        manualAmounts[row.brandId] = amounts[row.brandId] ?? "";
+        const typed = parseAmount(amounts[row.brandId]);
+        manualAmounts[row.brandId] = typed == null ? "" : String(typed);
       }
       const res = await apiRequest("PUT", "/api/commission/targets", {
         counterId: activeId,
@@ -256,6 +288,19 @@ export default function TargetsPage() {
     },
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
+
+  const savedManuals = (data?.manualAmounts ?? {}) as Record<string, number | null>;
+  const clearedTyped = rows.filter((row: any) => savedManuals[row.brandId] != null && typedAmount(amounts[row.brandId]) == null);
+  const storeHasSaved = !!data?.saved;
+
+  const askStoreSave = (publish: boolean) => {
+    if (storeHasSaved) {
+      setOverwriteAck(false);
+      setOverwriteAsk({ kind: "store", publish });
+      return;
+    }
+    save.mutate(publish);
+  };
 
   const { data: byBrand, isFetching: brandLoading } = useQuery<any>({
     queryKey: ["commission-targets-by-brand", month, brandId, historyMonths.join(",")],
@@ -280,10 +325,10 @@ export default function TargetsPage() {
     const seen = new Set<string>();
     for (const row of brandRows) {
       if (!row.canEdit || !row.counterId || seen.has(row.counterId)) continue;
-      const typed = (doorAmounts[row.counterId] ?? "").trim();
+      const typed = stripAmount(doorAmounts[row.counterId] ?? "");
       if (typed === "") continue;
-      const amount = Number(typed);
-      if (!Number.isFinite(amount) || amount < 0) return null;
+      const amount = parseAmount(doorAmounts[row.counterId]);
+      if (amount == null || amount < 0) return null;
       seen.add(row.counterId);
       stores.push({ counterId: row.counterId, amount });
     }
@@ -315,6 +360,21 @@ export default function TargetsPage() {
     },
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
+
+  const askBrandSave = () => {
+    const stores = typedStores();
+    if (!stores || stores.length === 0) {
+      saveBrand.mutate();
+      return;
+    }
+    const wouldOverwrite = stores.some(store => brandRows.some((row: any) => row.counterId === store.counterId && row.savedTarget != null));
+    if (wouldOverwrite) {
+      setOverwriteAck(false);
+      setOverwriteAsk({ kind: "brand" });
+      return;
+    }
+    saveBrand.mutate();
+  };
 
   const setPriority = useMutation({
     mutationFn: async ({ brandId, isPriority }: { brandId: string; isPriority: boolean }) => {
@@ -355,7 +415,7 @@ export default function TargetsPage() {
               <Input className="h-8 w-20 ml-auto text-right" value={brandAdj[row.brandId] ?? "1"} onChange={e => setBrandAdj(prevMap => ({ ...prevMap, [row.brandId]: e.target.value }))} />
             </td>
             <td className="p-2 text-right">
-              <Input className="h-8 w-28 ml-auto text-right" inputMode="decimal" placeholder="Optional" value={amounts[row.brandId] ?? ""} onChange={e => setAmounts(prevMap => ({ ...prevMap, [row.brandId]: e.target.value }))} />
+              <Input className="h-8 w-28 ml-auto text-right tabular-nums" inputMode="decimal" placeholder="Optional" value={amounts[row.brandId] ?? ""} onChange={e => setAmounts(prevMap => ({ ...prevMap, [row.brandId]: formatAmountInput(e.target.value) }))} />
             </td>
             <td className="p-2 text-right tabular-nums">{formatHk(figures.final)}</td>
             <td className="p-2 text-right tabular-nums">{prev ? formatHk(prev.finalTarget) : "—"}</td>
@@ -447,7 +507,7 @@ export default function TargetsPage() {
                 <Input className={`${touchControl} text-right tabular-nums`} value={brandAdj[row.brandId] ?? "1"} onChange={e => setBrandAdj(prevMap => ({ ...prevMap, [row.brandId]: e.target.value }))} />
               </Field>
               <Field label="Amount">
-                <Input className={`${touchControl} text-right tabular-nums`} inputMode="decimal" placeholder="Optional" value={amounts[row.brandId] ?? ""} onChange={e => setAmounts(prevMap => ({ ...prevMap, [row.brandId]: e.target.value }))} />
+                <Input className={`${touchControl} text-right tabular-nums`} inputMode="decimal" placeholder="Optional" value={amounts[row.brandId] ?? ""} onChange={e => setAmounts(prevMap => ({ ...prevMap, [row.brandId]: formatAmountInput(e.target.value) }))} />
               </Field>
             </div>
             <div className="flex items-baseline justify-between text-sm">
@@ -577,8 +637,8 @@ export default function TargetsPage() {
         </table>
       </div>
       <StickyActions>
-        <Button className="h-11 sm:h-9" variant="outline" onClick={() => save.mutate(false)} disabled={data?.status === "locked" || save.isPending || seededKey !== `${month}|${activeId}`}>Save draft</Button>
-        <Button className="h-11 sm:h-9" onClick={() => save.mutate(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative || seededKey !== `${month}|${activeId}`}>Publish</Button>
+        <Button className="h-11 sm:h-9" variant="outline" onClick={() => askStoreSave(false)} disabled={data?.status === "locked" || save.isPending || seededKey !== `${month}|${activeId}`}>Save draft</Button>
+        <Button className="h-11 sm:h-9" onClick={() => askStoreSave(true)} disabled={data?.status === "locked" || save.isPending || data?.built?.poolNegative || seededKey !== `${month}|${activeId}`}>Publish</Button>
       </StickyActions>
       </div>
 
@@ -647,7 +707,7 @@ export default function TargetsPage() {
                       value={row.counterId ? (doorAmounts[row.counterId] ?? "") : ""}
                       onChange={e => {
                         if (!row.counterId) return;
-                        setDoorAmounts(prev => ({ ...prev, [row.counterId]: e.target.value }));
+                        setDoorAmounts(prev => ({ ...prev, [row.counterId]: formatAmountInput(e.target.value) }));
                       }}
                     />
                   </Field>
@@ -695,7 +755,7 @@ export default function TargetsPage() {
                           value={row.counterId ? (doorAmounts[row.counterId] ?? "") : ""}
                           onChange={e => {
                             if (!row.counterId) return;
-                            setDoorAmounts(prev => ({ ...prev, [row.counterId]: e.target.value }));
+                            setDoorAmounts(prev => ({ ...prev, [row.counterId]: formatAmountInput(e.target.value) }));
                           }}
                         />
                       </td>
@@ -721,8 +781,8 @@ export default function TargetsPage() {
                       if (!row.counterId) return sum;
                       const seen = brandRows.find((item: any) => item.counterId === row.counterId);
                       if (seen !== row) return sum;
-                      const typed = (doorAmounts[row.counterId] ?? "").trim();
-                      if (typed !== "" && Number.isFinite(Number(typed))) return sum + Number(typed);
+                      const typed = parseAmount(doorAmounts[row.counterId]);
+                      if (typed != null) return sum + typed;
                       return sum + (row.savedTarget ?? 0);
                     }, 0))}</td>
                   </tr>
@@ -735,9 +795,99 @@ export default function TargetsPage() {
           <p className="text-sm text-amber-700">Use a number that is zero or more.</p>
         )}
         {brandId && (
-          <Button className="h-11 w-full sm:h-9 sm:w-auto" onClick={() => saveBrand.mutate()} disabled={saveBrand.isPending || !readyStores || readyStores.length === 0}>Save this brand</Button>
+          <Button className="h-11 w-full sm:h-9 sm:w-auto" onClick={() => askBrandSave()} disabled={saveBrand.isPending || !readyStores || readyStores.length === 0}>Save this brand</Button>
         )}
       </div>
+
+      <AlertDialog
+        open={!!overwriteAsk}
+        onOpenChange={open => {
+          if (!open) {
+            setOverwriteAsk(null);
+            setOverwriteAck(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Overwrite the existing targets?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-sm text-muted-foreground">
+                {overwriteAsk?.kind === "store" && (
+                  <>
+                    <p>
+                      {counter?.name ?? "This store"} already has {month} targets saved
+                      {data?.saved?.status === "published" ? " and confirmed" : data?.saved?.status === "draft" ? " as a draft" : ""}.
+                      {" "}
+                      {overwriteAsk.publish ? "Publishing" : "Saving"} now will replace those figures.
+                    </p>
+                    <p>
+                      Saved store target: {formatHk(Number(data?.saved?.finalCounterTarget ?? 0))}.
+                      New store target on this screen: {formatHk(liveCounter)}.
+                    </p>
+                    {clearedTyped.length > 0 && (
+                      <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-950 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-50">
+                        <p className="font-medium">These typed amounts are blank on this screen and will be removed:</p>
+                        <ul className="mt-2 list-disc space-y-1 pl-5">
+                          {clearedTyped.map((row: any) => (
+                            <li key={row.brandId}>{row.name}: {formatHk(Number(savedManuals[row.brandId]))}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
+                )}
+                {overwriteAsk?.kind === "brand" && (
+                  <>
+                    <p>
+                      {(brands.find((brand: any) => brand.id === brandId)?.name) ?? "This brand"} already has a saved {month} target at one or more of these stores.
+                      Saving now will replace those figures.
+                    </p>
+                    <ul className="list-disc space-y-1 pl-5">
+                      {(readyStores ?? []).map(store => {
+                        const row = brandRows.find((item: any) => item.counterId === store.counterId);
+                        if (row?.savedTarget == null) return null;
+                        return (
+                          <li key={store.counterId}>
+                            {row.counterName || row.name || row.initials}: saved {formatHk(row.savedTarget)}, new {formatHk(store.amount)}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                )}
+                <p>Please confirm a second time before the saved targets are replaced.</p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <label className="flex items-start gap-3 text-sm">
+            <Checkbox
+              className="mt-0.5"
+              checked={overwriteAck}
+              onCheckedChange={checked => setOverwriteAck(!!checked)}
+            />
+            <span>I confirm I want to overwrite the existing targets.</span>
+          </label>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={save.isPending || saveBrand.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={!overwriteAck || save.isPending || saveBrand.isPending}
+              onClick={event => {
+                event.preventDefault();
+                if (!overwriteAck || !overwriteAsk) return;
+                const pending = overwriteAsk;
+                setOverwriteAsk(null);
+                setOverwriteAck(false);
+                if (pending.kind === "store") save.mutate(pending.publish);
+                else saveBrand.mutate();
+              }}
+            >
+              Overwrite targets
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </OfficePage>
   );
 }

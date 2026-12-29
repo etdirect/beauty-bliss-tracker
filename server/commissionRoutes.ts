@@ -6,7 +6,7 @@ import {
   brandDoorTargets,
   calculateCounter,
   shopsForCounterMonth,
-  typedSalesOnDuty,
+  salesOnDuty,
   projectionFor,
   referenceMonths,
   saveBrandDoorTargets,
@@ -372,9 +372,10 @@ export function registerCommissionRoutes(app: Express) {
       shops.add(row.posId);
       availableByBrand.set(row.brandId, shops);
     }
-    const dutySales = await typedSalesOnDuty(counter, month, ids);
+    const dutySales = await salesOnDuty(counter, month, ids);
     res.json({
       dutyReady: dutySales.dutyReady,
+      dutySource: dutySales.source,
       rows: Array.from(availableByBrand.entries()).map(([brandId, shops]) => ({
         brandId,
         name: brands.find(b => b.id === brandId)?.name ?? brandId,

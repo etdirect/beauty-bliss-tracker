@@ -22,7 +22,8 @@ function parseActual(value: string): number {
 const UPLOAD_CHANNELS = ["LOGON", "SOGO", "AEON"] as const;
 
 const FILE_SLOTS = [
-  { channel: "AEON", kind: "aeon", label: "Sales report" },
+  { channel: "AEON", kind: "cashier", label: "Sales report" },
+  { channel: "AEON", kind: "split", label: "Adjusted workbook" },
   { channel: "LOGON", kind: "cashier", label: "Sales report" },
   { channel: "LOGON", kind: "split", label: "Adjusted workbook" },
   { channel: "SOGO", kind: "cashier", label: "Sales report" },
@@ -30,11 +31,18 @@ const FILE_SLOTS = [
 ] as const;
 
 const UPLOADS: Record<string, { kind: "aeon" | "cashier" | "split"; title: string; body: string }[]> = {
-  AEON: [{
-    kind: "aeon",
-    title: "AEON sales report",
-    body: "One file for the month. It covers every AEON door. Product lines are added up by brand and by door.",
-  }],
+  AEON: [
+    {
+      kind: "cashier",
+      title: "1. AEON Sales report",
+      body: "Upload the raw AEON file from the sales channel. It has sales by day and sales by item by day. Those daily figures, with the Duty Record, give the sales made on the days the BA worked.",
+    },
+    {
+      kind: "split",
+      title: "2. AEON Adjusted workbook",
+      body: "Upload the AEON workbook used before. It maps each item to a brand and gives the month’s brand and door totals.",
+    },
+  ],
   LOGON: [
     {
       kind: "cashier",
@@ -236,7 +244,7 @@ export default function ActualsPage() {
     <OfficePage>
       <OfficeHeader
         title="Monthly actuals"
-        description="Brands shown are the ones ticked for that shop under Settings, Brand-POS. On duty columns add typed BA sales for days marked Worked at that shop."
+        description="Brands shown are the ones ticked for that shop under Settings, Brand-POS. On duty columns add sales for days marked Worked at that shop. AEON uses the sales report when it is uploaded."
       />
       <Tabs defaultValue="enter">
         <ControlCard className="mb-3">
@@ -247,7 +255,9 @@ export default function ActualsPage() {
 
         <div className="grid gap-2 sm:grid-cols-2 mb-3">
           {FILE_SLOTS.map(slot => {
-            const saved = uploadedFiles.find(file => file.channel === slot.channel && file.kind === slot.kind);
+            const saved = uploadedFiles.find(file => file.channel === slot.channel && (
+              file.kind === slot.kind || (slot.channel === "AEON" && slot.kind === "split" && file.kind === "aeon")
+            ));
             return (
               <article key={`${slot.channel}-${slot.kind}`} className="rounded-xl border border-border/80 bg-card p-3 shadow-2xs">
                 <div className="flex items-start justify-between gap-2">
@@ -263,7 +273,7 @@ export default function ActualsPage() {
                       disabled={removeReport.isPending}
                       onClick={() => {
                         const ok = window.confirm(`Remove ${saved.filename} from ${month}? The actual sales taken from it will be removed too.`);
-                        if (ok) removeReport.mutate({ channel: slot.channel, kind: slot.kind });
+                        if (ok) removeReport.mutate({ channel: slot.channel, kind: saved.kind });
                       }}
                     >
                       Remove
@@ -318,7 +328,10 @@ export default function ActualsPage() {
             <p className="text-sm text-muted-foreground">No BA is stationed at this door, so it is not used for a brand target. Sales from the uploaded report are still shown below.</p>
           )}
           {selectedDoor && selectedDoor.counterId && !dutyReady && data && (
-            <p className="text-sm text-muted-foreground">Fill the duty record for this month to see typed sales on the days the BA worked.</p>
+            <p className="text-sm text-muted-foreground">Fill the duty record for this month to see sales on the days the BA worked.</p>
+          )}
+          {selectedDoor && selectedDoor.channel === "AEON" && selectedDoor.counterId && dutyReady && data?.dutySource === "typed" && (
+            <p className="text-sm text-muted-foreground">Upload the AEON sales report to use channel sales on the days the BA worked. Until then, on duty figures are typed BA sales.</p>
           )}
 
           {reportOnly && (
