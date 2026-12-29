@@ -16,6 +16,7 @@ import {
   type StoredUpload,
 } from "./channelImport";
 import { storage } from "./storage";
+import { promoResultsPayload } from "./schPromoResults";
 
 const CHANNELS: Channel[] = ["SOGO", "LOGON", "AEON"];
 
@@ -573,6 +574,17 @@ export function registerSchBridgeRoutes(app: Express): void {
       res.json(await baIncentiveRows(month));
     } catch (err: any) {
       res.status(500).json({ error: err?.message || "Failed to load BA incentives" });
+    }
+  });
+
+  app.get("/api/internal/promo-results", async (req, res) => {
+    if (!authorizeInternal(req, res)) return;
+    const month = parseMonth(req, res);
+    if (!month) return;
+    try {
+      res.json(await promoResultsPayload(month));
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "Failed to load promo results" });
     }
   });
 }
