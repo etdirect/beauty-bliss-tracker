@@ -366,8 +366,9 @@ async function counterSummaryRows(month: string) {
 
   return rows.sort((a, b) => {
     const channelDelta = (CHANNEL_SORT[a.channel] ?? 99) - (CHANNEL_SORT[b.channel] ?? 99);
+    const baDelta = (a.hasBa ? 0 : 1) - (b.hasBa ? 0 : 1);
     const aeonDelta = aeonRowRank(a) - aeonRowRank(b);
-    return channelDelta || aeonDelta || a.counterName.localeCompare(b.counterName);
+    return channelDelta || baDelta || aeonDelta || a.counterName.localeCompare(b.counterName);
   });
 }
 
@@ -393,15 +394,21 @@ async function skuMatrixRows(month: string) {
     channel: string;
   }>();
 
+  const activeCounters = counters.filter((counter) => counter.isActive);
   for (const channel of CHANNELS) {
     const uploads = await listUploads(channel, month);
     const combined = combineUploads(channel, month, uploads);
-    const doors = attachStaff(doorsInReport(channel, month, uploads), locations, users, assignments, counters, null);
+    const doors = attachStaff(doorsInReport(channel, month, uploads), locations, users, assignments, activeCounters, null);
     for (const line of combined.skuLines) {
       const door = doors.find((item) => item.siteCode === siteKey(line.siteCode));
+      // Only include stores with a BA stationed (active commission counters) in SKU cadence.
+      if (!door || !coveredByBaCounter(door, activeCounters)) continue;
       const brand = brands.find((item) => brandMatchesReportCode(item, line.brandCode));
       const skuCode = String(line.sku || "").trim();
-      const counterName = door?.counterName || door?.name || line.siteCode;
+      const loc = door.posId ? locations.find((item) => item.id === door.posId) : undefined;
+      const counterName = channel === "AEON"
+        ? aeonShopLabel(door.initials || line.siteCode, loc)
+        : (door.counterName || door.name || line.siteCode);
       if (!skuCode || !counterName) continue;
       const key = `${skuCode}|${counterName}`;
       const existing = totals.get(key);
