@@ -4,11 +4,14 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatHk, hkMonth } from "@shared/hkTime";
 import { ControlCard, Field, OfficeHeader, OfficePage, Stat, StatGrid, StickyActions, touchControl } from "@/components/office/page-shell";
+import { Check, Loader2 } from "lucide-react";
 
 function formatActual(n: number): string {
   return n.toLocaleString("en-HK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -18,6 +21,51 @@ function parseActual(value: string): number {
   const n = Number(value.replace(/,/g, "").trim());
   return Number.isFinite(n) ? n : NaN;
 }
+
+type UploadPhase = "uploading" | "analysing" | "completed" | "failed";
+
+function uploadChannelReport(input: {
+  file: File;
+  channel: string;
+  kind: string;
+  month: string;
+  onPhase: (phase: UploadPhase, progress?: number) => void;
+}) {
+  return new Promise<any>((resolve, reject) => {
+    const body = new FormData();
+    body.append("file", input.file);
+    body.append("channel", input.channel);
+    body.append("kind", input.kind);
+    body.append("month", input.month);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/channel-reports");
+    xhr.withCredentials = true;
+    input.onPhase("uploading", 0);
+    xhr.upload.onprogress = event => {
+      if (!event.lengthComputable) return;
+      input.onPhase("uploading", Math.round((event.loaded / event.total) * 100));
+    };
+    xhr.upload.onload = () => input.onPhase("analysing");
+    xhr.onload = () => {
+      let json: any = {};
+      try { json = JSON.parse(xhr.responseText); } catch { json = {}; }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        input.onPhase("completed");
+        resolve(json);
+        return;
+      }
+      reject(new Error(json.error || "The file could not be read."));
+    };
+    xhr.onerror = () => reject(new Error("The file could not be uploaded."));
+    xhr.send(body);
+  });
+}
+
+const UPLOAD_STEPS: { phase: UploadPhase; label: string }[] = [
+  { phase: "uploading", label: "Uploading" },
+  { phase: "analysing", label: "Analysing" },
+  { phase: "completed", label: "Completed" },
+];
 
 const UPLOAD_CHANNELS = ["LOGON", "SOGO", "AEON"] as const;
 
@@ -86,6 +134,13 @@ export default function ActualsPage() {
   const [counterId, setCounterId] = useState("");
   const [doorKey, setDoorKey] = useState("");
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [uploadDialog, setUploadDialog] = useState<{
+    open: boolean;
+    status: UploadPhase;
+    filename: string;
+    progress: number;
+    error: string;
+  }>({ open: false, status: "uploading", filename: "", progress: 0, error: "" });
   const { data: counters = [] } = useQuery<any[]>({ queryKey: ["/api/commission/counters"] });
   const { data: uploadedFiles = [] } = useQuery<{ channel: string; kind: string; filename: string; uploadedAt: string; productLines: number; amountRead: number }[]>({
     queryKey: ["channel-files", month],
@@ -164,15 +219,22 @@ export default function ActualsPage() {
 
   const uploadReport = useMutation({
     mutationFn: async ({ channel, kind, file }: { channel: string; kind: string; file: File }) => {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("channel", channel);
-      body.append("kind", kind);
-      body.append("month", month);
-      const res = await fetch("/api/channel-reports", { method: "POST", body, credentials: "same-origin" });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "The file could not be read.");
-      return json;
+      setUploadDialog({ open: true, status: "uploading", filename: file.name, progress: 0, error: "" });
+      return uploadChannelReport({
+        file,
+        channel,
+        kind,
+        month,
+        onPhase: (status, progress) => {
+          setUploadDialog(prev => ({
+            ...prev,
+            open: true,
+            status,
+            progress: progress ?? prev.progress,
+            error: "",
+          }));
+        },
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["channel-doors", month] });
@@ -180,10 +242,13 @@ export default function ActualsPage() {
       queryClient.invalidateQueries({ queryKey: ["channel-files", month] });
       queryClient.invalidateQueries({ queryKey: ["commission-actuals"] });
       queryClient.invalidateQueries({ queryKey: ["commission-targets"] });
-      toast({ title: "Report saved", description: "Doors from the file are now in the dropdown. Doors with a BA can be used for brand targets." });
     },
-    onError: (err: Error) => toast({ title: "The file was not saved", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => {
+      setUploadDialog(prev => ({ ...prev, open: true, status: "failed", error: err.message }));
+    },
   });
+
+  const uploadBusy = uploadDialog.open && (uploadDialog.status === "uploading" || uploadDialog.status === "analysing");
 
   const removeReport = useMutation({
     mutationFn: async ({ channel, kind }: { channel: string; kind: string }) => {
@@ -429,7 +494,12 @@ export default function ActualsPage() {
           </div>
 
           <div className="hidden md:block overflow-x-auto rounded-xl border border-border/80">
-            <table className="w-full text-sm">
+            <table className="w-full table-fixed text-sm">
+              <colgroup>
+                {Array.from({ length: 2 + shops.length * 2 }).map((_, index) => (
+                  <col key={index} style={{ width: `${100 / (2 + shops.length * 2)}%` }} />
+                ))}
+              </colgroup>
               <thead className="bg-muted/50">
                 <tr>
                   <th className="text-left p-2">Brand</th>
@@ -497,7 +567,7 @@ export default function ActualsPage() {
                     type="file"
                     accept=".xlsx,.xlsm,.xls"
                     className={`${touchControl} file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-sm file:text-primary-foreground`}
-                    disabled={uploadReport.isPending}
+                    disabled={uploadBusy}
                     onChange={event => {
                       const file = event.target.files?.[0];
                       event.target.value = "";
@@ -510,6 +580,64 @@ export default function ActualsPage() {
           </TabsContent>
         ))}
       </Tabs>
+
+      <Dialog
+        open={uploadDialog.open}
+        onOpenChange={open => {
+          if (!open && uploadBusy) return;
+          setUploadDialog(prev => ({ ...prev, open }));
+        }}
+      >
+        <DialogContent
+          onPointerDownOutside={event => { if (uploadBusy) event.preventDefault(); }}
+          onEscapeKeyDown={event => { if (uploadBusy) event.preventDefault(); }}
+        >
+          <DialogHeader>
+            <DialogTitle>Sales report upload</DialogTitle>
+            <DialogDescription>
+              {uploadDialog.filename ? uploadDialog.filename : "The selected file"}
+            </DialogDescription>
+          </DialogHeader>
+          <ol className="space-y-3">
+            {UPLOAD_STEPS.map((step, index) => {
+              const order = ["uploading", "analysing", "completed"];
+              const current = uploadDialog.status === "failed" ? -1 : order.indexOf(uploadDialog.status);
+              const done = current > index || uploadDialog.status === "completed";
+              const active = uploadDialog.status === step.phase;
+              return (
+                <li key={step.phase} className="flex items-center gap-3 text-sm">
+                  <span className={`flex h-7 w-7 items-center justify-center rounded-full border ${done || active ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground"}`}>
+                    {done ? <Check className="h-4 w-4" /> : active ? <Loader2 className="h-4 w-4 animate-spin" /> : index + 1}
+                  </span>
+                  <span className={active || done ? "font-medium" : "text-muted-foreground"}>{step.label}</span>
+                </li>
+              );
+            })}
+          </ol>
+          {uploadDialog.status === "uploading" && (
+            <Progress value={uploadDialog.progress} />
+          )}
+          {uploadDialog.status === "analysing" && (
+            <p className="text-sm text-muted-foreground">The file is uploaded. The app is reading the sales figures.</p>
+          )}
+          {uploadDialog.status === "completed" && (
+            <p className="text-sm">The sales report was uploaded and read. Doors from the file are now in the dropdown.</p>
+          )}
+          {uploadDialog.status === "failed" && (
+            <p className="text-sm text-destructive">{uploadDialog.error || "The file was not saved."}</p>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              className="h-11 sm:h-9"
+              disabled={uploadBusy}
+              onClick={() => setUploadDialog(prev => ({ ...prev, open: false }))}
+            >
+              {uploadDialog.status === "failed" ? "Close" : "OK"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </OfficePage>
   );
 }
