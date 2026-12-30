@@ -1,7 +1,7 @@
 import { monthEnd, monthStart, previousMonths } from "@shared/hkTime";
 import { brandMatchesReportCode, channelKey } from "@shared/scheme";
 import { commissionRepo } from "./commissionRepo";
-import { combineUploads, listUploads, type Channel } from "./channelImport";
+import { combineUploads, DOOR_FALLBACK, listUploads, siteKey, type Channel } from "./channelImport";
 import { storage } from "./storage";
 
 const CHANNELS: Channel[] = ["SOGO", "LOGON", "AEON"];
@@ -20,6 +20,13 @@ function round2(n: number): number {
 
 function daysInMonth(month: string): number {
   return Number(monthEnd(month).slice(8, 10)) || 30;
+}
+
+function doorDisplayName(channelLabel: string, siteCode: string): string {
+  const key = siteKey(siteCode);
+  const fb = DOOR_FALLBACK[key] || DOOR_FALLBACK[siteCode.trim().toUpperCase()];
+  if (fb) return `${channelLabel} ${fb.initials} ${fb.name}`;
+  return `${channelLabel} ${siteCode.trim() || "Unknown"}`;
 }
 
 function primaryBrandCode(brand: { initials?: string | null; name: string } | undefined, fallback: string): string {
@@ -75,10 +82,11 @@ export async function promoResultsPayload(month: string) {
     monthlyReportTotalHkd: number;
     prevMonthAvgDailyHkd: number;
     daily: Array<{ date: string; salesHkd: number; units: number }>;
+    doorDaily: Array<{ siteCode: string; doorName: string; prevMonthAvgDailyHkd: number; daily: Array<{ date: string; salesHkd: number; units: number }> }>;
   }> = [];
 
   const channelSkuMap = new Map<string, {
-    channel: string; brandCode: string; skuCode: string; skuName: string; date: string; salesHkd: number; units: number;
+    channel: string; brandCode: string; siteCode: string; doorName: string; skuCode: string; skuName: string; date: string; salesHkd: number; units: number;
   }>();
 
   for (const channel of CHANNELS) {
@@ -97,36 +105,55 @@ export async function promoResultsPayload(month: string) {
       reportTotals.set(code, round2((reportTotals.get(code) || 0) + (Number(row.amount) || 0)));
     }
     const prevReportTotals = new Map<string, number>();
+    const prevDoorTotals = new Map<string, number>();
     for (const row of prevCombined.brandDoors) {
       const brand = brands.find((b) => brandMatchesReportCode(b, row.brandCode));
       const code = primaryBrandCode(brand, row.brandCode);
-      prevReportTotals.set(code, round2((prevReportTotals.get(code) || 0) + (Number(row.amount) || 0)));
+      const amt = Number(row.amount) || 0;
+      prevReportTotals.set(code, round2((prevReportTotals.get(code) || 0) + amt));
+      const dk = `${code}|${siteKey(row.siteCode)}`;
+      prevDoorTotals.set(dk, round2((prevDoorTotals.get(dk) || 0) + amt));
     }
 
     if (combined.dailyLines.length > 0) {
       const reportSource = channel === "AEON" ? "aeon_daily_report" : channel === "LOGON" ? "logon_daily_report" : "sogo_daily_report";
       const byBrandDate = new Map<string, Map<string, { salesHkd: number; units: number }>>();
+      const byBrandDoorDate = new Map<string, Map<string, Map<string, { salesHkd: number; units: number }>>>();
       for (const line of combined.dailyLines) {
         const brand = brands.find((b) => brandMatchesReportCode(b, line.brandCode));
         const code = primaryBrandCode(brand, line.brandCode);
+        const amt = Number(line.amount) || 0;
+        const qty = Number(line.qty) || 0;
         const dateMap = byBrandDate.get(code) ?? new Map<string, { salesHkd: number; units: number }>();
         const prev = dateMap.get(line.date) ?? { salesHkd: 0, units: 0 };
-        prev.salesHkd = round2(prev.salesHkd + (Number(line.amount) || 0));
-        prev.units += Number(line.qty) || 0;
+        prev.salesHkd = round2(prev.salesHkd + amt);
+        prev.units += qty;
         dateMap.set(line.date, prev);
         byBrandDate.set(code, dateMap);
 
+        const sCode = siteKey(line.siteCode);
+        const doorMap = byBrandDoorDate.get(code) ?? new Map<string, Map<string, { salesHkd: number; units: number }>>();
+        const dDateMap = doorMap.get(sCode) ?? new Map<string, { salesHkd: number; units: number }>();
+        const dPrev = dDateMap.get(line.date) ?? { salesHkd: 0, units: 0 };
+        dPrev.salesHkd = round2(dPrev.salesHkd + amt);
+        dPrev.units += qty;
+        dDateMap.set(line.date, dPrev);
+        doorMap.set(sCode, dDateMap);
+        byBrandDoorDate.set(code, doorMap);
+
         const skuCode = String(line.sku || "").trim();
         if (skuCode) {
-          const skuKey = [outChannel, code, skuCode, line.date].join("|");
+          const skuKey = [outChannel, code, sCode, skuCode, line.date].join("|");
           const existing = channelSkuMap.get(skuKey);
           if (existing) {
-            existing.salesHkd = round2(existing.salesHkd + (Number(line.amount) || 0));
-            existing.units += Number(line.qty) || 0;
+            existing.salesHkd = round2(existing.salesHkd + amt);
+            existing.units += qty;
           } else {
             channelSkuMap.set(skuKey, {
-              channel: outChannel, brandCode: code, skuCode, skuName: String(line.name || skuCode).trim() || skuCode,
-              date: line.date, salesHkd: round2(Number(line.amount) || 0), units: Number(line.qty) || 0,
+              channel: outChannel, brandCode: code, siteCode: sCode,
+              doorName: doorDisplayName(outChannel, sCode),
+              skuCode, skuName: String(line.name || skuCode).trim() || skuCode,
+              date: line.date, salesHkd: round2(amt), units: qty,
             });
           }
         }
@@ -135,13 +162,26 @@ export async function promoResultsPayload(month: string) {
         const daily = Array.from(dateMap.entries())
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([date, val]) => ({ date, salesHkd: val.salesHkd, units: val.units }));
-        const total = reportTotals.get(brandCode) ?? round2(daily.reduce((s, d) => s + d.salesHkd, 0));
+        const total = reportTotals.get(brandCode) ?? round2(daily.reduce((acc, d) => acc + d.salesHkd, 0));
         const prevTotal = prevReportTotals.get(brandCode) ?? 0;
+        const doorMap = byBrandDoorDate.get(brandCode) ?? new Map();
+        const doorDaily = Array.from(doorMap.entries()).map(([sCode, dMap]) => {
+          const dPrevTotal = prevDoorTotals.get(`${brandCode}|${sCode}`) ?? 0;
+          return {
+            siteCode: sCode,
+            doorName: doorDisplayName(outChannel, sCode),
+            prevMonthAvgDailyHkd: dPrevTotal > 0 ? round2(dPrevTotal / prevDays) : 0,
+            daily: Array.from(dMap.entries())
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([date, val]) => ({ date, salesHkd: val.salesHkd, units: val.units })),
+          };
+        });
         channelBrandDaily.push({
           channel: outChannel, brandCode, source: reportSource,
           monthlyReportTotalHkd: total,
           prevMonthAvgDailyHkd: prevTotal > 0 ? round2(prevTotal / prevDays) : 0,
           daily,
+          doorDaily,
         });
       }
       continue;
@@ -188,6 +228,7 @@ export async function promoResultsPayload(month: string) {
         monthlyReportTotalHkd: reportTotal > 0 ? reportTotal : round2(rawSum),
         prevMonthAvgDailyHkd: prevTotal > 0 ? round2(prevTotal / prevDays) : 0,
         daily,
+        doorDaily: [],
       });
     }
   }
