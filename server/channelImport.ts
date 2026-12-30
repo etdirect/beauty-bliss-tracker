@@ -442,6 +442,7 @@ export function parseSplit(buffer: Buffer, channel: "LOGON" | "SOGO"): ParsedUpl
   const salesHeaderAt = findHeaderRow(sales, ["inv num", "brand", "sales amount"]);
   if (salesHeaderAt < 0) throw new Error("The Sales sheet is missing Inv Num, Brand, or Sales Amount.");
   const header = sales[salesHeaderAt] ?? [];
+  const iDate = col(header, "date");
   const iAccount = col(header, "account num");
   const iName = col(header, "name of company/individual");
   const iBrand = col(header, "brand");
@@ -450,6 +451,7 @@ export function parseSplit(buffer: Buffer, channel: "LOGON" | "SOGO"): ParsedUpl
   const iQty = col(header, "qty");
   const iAmt = col(header, "sales amount");
   const skuLines: SkuLine[] = [];
+  const daily = new Map<string, DailySkuLine>();
   for (const row of sales.slice(salesHeaderAt + 1)) {
     if (!text(row[1]) && !text(row[iBrand])) continue;
     if (!text(row[iBrand])) continue;
@@ -459,10 +461,16 @@ export function parseSplit(buffer: Buffer, channel: "LOGON" | "SOGO"): ParsedUpl
     const qty = num(row[iQty]);
     const amount = num(row[iAmt]);
     if (qty === 0 && amount === 0) continue;
+    const sku = text(row[iSku]);
+    const itemName = text(row[iItem]);
     skuLines.push({
-      siteCode, brandCode, sku: text(row[iSku]), name: text(row[iItem]),
+      siteCode, brandCode, sku, name: itemName,
       qty, amount: round2(amount), amountBasis: "before-invoice-discount", source: "split",
     });
+    const date = iDate >= 0 ? isoDate(row[iDate]) : null;
+    if (date) {
+      addDaily(daily, { date, siteCode, brandCode, sku, name: itemName, qty, amount: round2(amount) });
+    }
   }
 
   const result = sheetRows(wb, "result");
@@ -489,7 +497,7 @@ export function parseSplit(buffer: Buffer, channel: "LOGON" | "SOGO"): ParsedUpl
   const warnings: string[] = [];
   if (skuLines.length === 0) warnings.push("No product lines were read from the Sales sheet.");
   if (brands.size === 0) throw new Error("The result sheet has no brand totals.");
-  return { channel, kind: "split", skuLines, brandDoors: finishBrands(brands), motherDoors: [], warnings };
+  return { channel, kind: "split", skuLines, brandDoors: finishBrands(brands), motherDoors: [], warnings, dailyLines: finishDaily(daily) };
 }
 
 export function parseUpload(buffer: Buffer, channel: Channel, kind: UploadKind, month?: string): ParsedUpload {
@@ -729,7 +737,7 @@ export function combineUploads(channel: Channel, month: string, uploads: StoredU
     motherDoors: cashier?.motherDoors ?? [],
     splitDoors: Array.from(splitByDoor.entries()).map(([siteCode, amount]) => ({ siteCode, amount: round2(amount) })),
     warnings,
-    dailyLines: [],
+    dailyLines: split?.dailyLines ?? [],
   };
 }
 

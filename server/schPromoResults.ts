@@ -71,14 +71,14 @@ export async function promoResultsPayload(month: string) {
   const channelBrandDaily: Array<{
     channel: string;
     brandCode: string;
-    source: "aeon_daily_report" | "ba_daily_scaled" | "ba_daily_raw";
+    source: "aeon_daily_report" | "logon_daily_report" | "sogo_daily_report" | "ba_daily_scaled" | "ba_daily_raw";
     monthlyReportTotalHkd: number;
     prevMonthAvgDailyHkd: number;
     daily: Array<{ date: string; salesHkd: number; units: number }>;
   }> = [];
 
-  const aeonSkuMap = new Map<string, {
-    brandCode: string; skuCode: string; skuName: string; date: string; salesHkd: number; units: number;
+  const channelSkuMap = new Map<string, {
+    channel: string; brandCode: string; skuCode: string; skuName: string; date: string; salesHkd: number; units: number;
   }>();
 
   for (const channel of CHANNELS) {
@@ -103,7 +103,8 @@ export async function promoResultsPayload(month: string) {
       prevReportTotals.set(code, round2((prevReportTotals.get(code) || 0) + (Number(row.amount) || 0)));
     }
 
-    if (channel === "AEON" && combined.dailyLines.length > 0) {
+    if (combined.dailyLines.length > 0) {
+      const reportSource = channel === "AEON" ? "aeon_daily_report" : channel === "LOGON" ? "logon_daily_report" : "sogo_daily_report";
       const byBrandDate = new Map<string, Map<string, { salesHkd: number; units: number }>>();
       for (const line of combined.dailyLines) {
         const brand = brands.find((b) => brandMatchesReportCode(b, line.brandCode));
@@ -117,14 +118,14 @@ export async function promoResultsPayload(month: string) {
 
         const skuCode = String(line.sku || "").trim();
         if (skuCode) {
-          const skuKey = [code, skuCode, line.date].join("|");
-          const existing = aeonSkuMap.get(skuKey);
+          const skuKey = [outChannel, code, skuCode, line.date].join("|");
+          const existing = channelSkuMap.get(skuKey);
           if (existing) {
             existing.salesHkd = round2(existing.salesHkd + (Number(line.amount) || 0));
             existing.units += Number(line.qty) || 0;
           } else {
-            aeonSkuMap.set(skuKey, {
-              brandCode: code, skuCode, skuName: String(line.name || skuCode).trim() || skuCode,
+            channelSkuMap.set(skuKey, {
+              channel: outChannel, brandCode: code, skuCode, skuName: String(line.name || skuCode).trim() || skuCode,
               date: line.date, salesHkd: round2(Number(line.amount) || 0), units: Number(line.qty) || 0,
             });
           }
@@ -137,7 +138,7 @@ export async function promoResultsPayload(month: string) {
         const total = reportTotals.get(brandCode) ?? round2(daily.reduce((s, d) => s + d.salesHkd, 0));
         const prevTotal = prevReportTotals.get(brandCode) ?? 0;
         channelBrandDaily.push({
-          channel: outChannel, brandCode, source: "aeon_daily_report",
+          channel: outChannel, brandCode, source: reportSource,
           monthlyReportTotalHkd: total,
           prevMonthAvgDailyHkd: prevTotal > 0 ? round2(prevTotal / prevDays) : 0,
           daily,
@@ -226,9 +227,12 @@ export async function promoResultsPayload(month: string) {
     channelBrandDaily: channelBrandDaily.sort(
       (a, b) => a.channel.localeCompare(b.channel) || a.brandCode.localeCompare(b.brandCode)
     ),
-    aeonDailySku: Array.from(aeonSkuMap.values()).sort(
-      (a, b) => a.brandCode.localeCompare(b.brandCode) || a.skuCode.localeCompare(b.skuCode) || a.date.localeCompare(b.date)
+    channelDailySku: Array.from(channelSkuMap.values()).sort(
+      (a, b) => a.channel.localeCompare(b.channel) || a.brandCode.localeCompare(b.brandCode) || a.skuCode.localeCompare(b.skuCode) || a.date.localeCompare(b.date)
     ),
+    aeonDailySku: Array.from(channelSkuMap.values())
+      .filter((r) => r.channel === "AEON")
+      .sort((a, b) => a.brandCode.localeCompare(b.brandCode) || a.skuCode.localeCompare(b.skuCode) || a.date.localeCompare(b.date)),
     promoRedemptions,
   };
 }
